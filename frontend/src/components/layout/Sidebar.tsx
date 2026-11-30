@@ -1,5 +1,6 @@
 import React from 'react';
-import { LayoutDashboard, Dumbbell, LogOut, X, Users } from 'lucide-react';
+import { NavLink, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Dumbbell, LogOut, X, Users, CreditCard } from 'lucide-react';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -13,11 +14,14 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
-  activeItem = 'dashboard',
   userName = 'System Owner',
   userRole = 'Owner',
-  onNavigate,
 }) => {
+  const location = useLocation();
+  const isMembersActive = location.pathname.startsWith('/members') && !location.pathname.startsWith('/memberships');
+  const isMembershipsActive = location.pathname.startsWith('/memberships');
+  const isDashboardActive = location.pathname === '/' || location.pathname === '/dashboard';
+
   return (
     <>
       {/* Mobile Backdrop */}
@@ -61,29 +65,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
             MENU
           </span>
           <div className="mt-2 space-y-1">
-            <button
-              onClick={() => onNavigate && onNavigate('dashboard')}
+            <NavLink
+              to="/dashboard"
+              onClick={onClose}
               className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
-                activeItem === 'dashboard'
+                isDashboardActive
                   ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
                   : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
               }`}
             >
               <LayoutDashboard className="w-4 h-4 text-[#346CB0]" />
               <span>Dashboard</span>
-            </button>
+            </NavLink>
 
-            <button
-              onClick={() => onNavigate && onNavigate('members')}
+            <NavLink
+              to="/members"
+              onClick={onClose}
               className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
-                activeItem === 'members'
+                isMembersActive
                   ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
                   : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
               }`}
             >
               <Users className="w-4 h-4 text-[#346CB0]" />
               <span>Members</span>
-            </button>
+            </NavLink>
+
+            <NavLink
+              to="/memberships"
+              onClick={onClose}
+              className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                isMembershipsActive
+                  ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                  : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+              }`}
+            >
+              <CreditCard className="w-4 h-4 text-[#346CB0]" />
+              <span>Memberships</span>
+            </NavLink>
           </div>
         </nav>
 

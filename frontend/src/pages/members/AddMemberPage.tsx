@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { FormSection } from '../../components/common/FormSection';
+import { Breadcrumbs } from '../../components/common/Breadcrumbs';
 import {
   TextInput,
   SelectInput,
@@ -12,17 +14,34 @@ import {
   ShieldAlert,
   FileText,
   Save,
-  ChevronRight,
   AlertCircle,
+  Calendar,
+  Hash,
+  Mail,
 } from 'lucide-react';
 
 interface AddMemberPageProps {
-  onCancel: () => void;
-  onSuccess: (newMemberId: string) => void;
+  onCancel?: () => void;
+  onSuccess?: (newMemberId: string) => void;
 }
 
 export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSuccess }) => {
+  const navigate = useNavigate();
+
+  const handleCancel = () => {
+    if (onCancel) onCancel();
+    else navigate('/members');
+  };
+
+  const handleSuccess = (id: string) => {
+    if (onSuccess) onSuccess(id);
+    else navigate(`/members/${id}`);
+  };
+
+  const todayStr = new Date().toISOString().split('T')[0];
+
   const [formData, setFormData] = useState({
+    registrationDate: todayStr,
     firstName: '',
     lastName: '',
     gender: 'male',
@@ -81,8 +100,23 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
 
     try {
       const payload = {
-        ...formData,
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        gender: formData.gender,
         dateOfBirth: formData.dateOfBirth ? formData.dateOfBirth : undefined,
+        occupation: formData.occupation.trim() || undefined,
+        phone: formData.phone.trim(),
+        alternatePhone: formData.alternatePhone.trim() || undefined,
+        email: formData.email.trim() || undefined,
+        address: formData.address.trim() || undefined,
+        city: formData.city.trim() || undefined,
+        state: formData.state.trim() || undefined,
+        pincode: formData.pincode.trim() || undefined,
+        emergencyContactName: formData.emergencyContactName.trim() || undefined,
+        emergencyContactRelation: formData.emergencyContactRelation.trim() || undefined,
+        emergencyContactPhone: formData.emergencyContactPhone.trim() || undefined,
+        source: formData.source,
+        notes: formData.notes.trim() || undefined,
       };
 
       const res = await fetch('/api/v1/members', {
@@ -96,7 +130,7 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
         throw new Error(json.message || 'Failed to register member');
       }
 
-      onSuccess(json.data.id);
+      handleSuccess(json.data.id);
     } catch (err: any) {
       setServerError(err.message || 'An error occurred during member registration');
     } finally {
@@ -105,49 +139,48 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {/* 1. Header with Breadcrumbs & Top Action Bar (Matching image-1.png) */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-slate-200/50">
-        <div className="flex items-center space-x-2 text-xs font-semibold text-[#84909D]">
-          <span>Members</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-          <span className="text-[#303943] font-bold">New Member</span>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#EBF3FB] text-[#346CB0] font-mono text-[11px] font-bold border border-blue-200/60 ml-2">
-            MEM-AUTO
-          </span>
-        </div>
+    <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-10">
+      {/* 1. Sticky Header with Breadcrumbs & Top Action Buttons */}
+      <div className="sticky top-0 z-30 bg-white/90 backdrop-blur-md -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-3.5 border-b border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6 transition-all">
+        <Breadcrumbs
+          items={[
+            { label: 'Members', to: '/members' },
+            { label: 'New Member', badge: 'MEM-AUTO' },
+          ]}
+          className="mb-0"
+        />
 
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-3 shrink-0">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={handleCancel}
             disabled={isSubmitting}
-            className="px-4 py-2 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-xs font-bold text-[#84909D] hover:text-[#303943] shadow-xs transition-colors"
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-[#475569] hover:text-[#0F172A] shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="inline-flex items-center space-x-2 px-5 py-2 rounded-xl bg-[#303943] hover:bg-[#1E252D] text-white text-xs font-bold shadow-glass transition-all duration-150 disabled:opacity-50"
+            className="inline-flex items-center space-x-2 px-6 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all duration-150 disabled:opacity-50 cursor-pointer"
           >
-            <Save className="w-4 h-4" />
+            <Save className="w-4 h-4 stroke-[2.25]" />
             <span>{isSubmitting ? 'Saving Member...' : 'Save Member'}</span>
           </button>
         </div>
       </div>
 
       {serverError && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center space-x-2.5">
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center space-x-2.5 shadow-2xs">
           <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
           <span>{serverError}</span>
         </div>
       )}
 
-      {/* Section 1: Personal Information (image-1.png layout) */}
+      {/* Section 1: Registration Overview & Personal Profile (Matching image-1.png) */}
       <FormSection
         icon={<User className="w-4 h-4" />}
-        title="Personal Information"
+        title="Member Information & Registration Snapshots"
         onReset={() =>
           setFormData((prev) => ({
             ...prev,
@@ -159,6 +192,35 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           }))
         }
       >
+        {/* Registration Date & Auto Member ID (Matching Booking Date & Booking ID from image-1.png) */}
+        <TextInput
+          label="Registration Date"
+          name="registrationDate"
+          type="date"
+          value={formData.registrationDate}
+          onChange={handleChange}
+          rightIcon={<Calendar className="w-4 h-4" />}
+        />
+        <TextInput
+          label="Member Code"
+          name="memberCode"
+          value="Auto-Generated (e.g. MEM-26-27-0051)"
+          disabled
+          rightIcon={<Hash className="w-4 h-4" />}
+          helpText="Unique membership code will be assigned upon save"
+        />
+        <SelectInput
+          label="Gender"
+          name="gender"
+          value={formData.gender}
+          onChange={handleChange}
+          options={[
+            { label: 'Male', value: 'male' },
+            { label: 'Female', value: 'female' },
+            { label: 'Other', value: 'other' },
+          ]}
+        />
+
         <TextInput
           label="First Name"
           name="firstName"
@@ -177,37 +239,43 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           placeholder="e.g. Sharma"
           error={errors.lastName}
         />
-        <SelectInput
-          label="Gender"
-          name="gender"
-          value={formData.gender}
-          onChange={handleChange}
-          options={[
-            { label: 'Male', value: 'male' },
-            { label: 'Female', value: 'female' },
-            { label: 'Other', value: 'other' },
-          ]}
-        />
         <TextInput
           label="Date of Birth"
           name="dateOfBirth"
           type="date"
           value={formData.dateOfBirth}
           onChange={handleChange}
+          rightIcon={<Calendar className="w-4 h-4" />}
         />
+
         <TextInput
           label="Occupation"
           name="occupation"
           value={formData.occupation}
           onChange={handleChange}
-          placeholder="e.g. Business Analyst"
+          placeholder="e.g. Software Engineer, Business Owner"
+        />
+        <SelectInput
+          label="Member Source"
+          name="source"
+          value={formData.source}
+          onChange={handleChange}
+          options={[
+            { label: 'Walk-in', value: 'Walk-in' },
+            { label: 'Instagram', value: 'Instagram' },
+            { label: 'Google Search', value: 'Google Search' },
+            { label: 'Friend Referral', value: 'Friend Referral' },
+            { label: 'Corporate Tie-up', value: 'Corporate Tie-up' },
+            { label: 'Flyer / Hoarding', value: 'Flyer / Hoarding' },
+            { label: 'Other', value: 'Other' },
+          ]}
         />
       </FormSection>
 
-      {/* Section 2: Contact Information */}
+      {/* Section 2: Contact Details & Residence (Matching image-1.png) */}
       <FormSection
         icon={<Phone className="w-4 h-4" />}
-        title="Contact Information"
+        title="Contact Details & Address"
         onReset={() =>
           setFormData((prev) => ({
             ...prev,
@@ -227,15 +295,17 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           required
           value={formData.phone}
           onChange={handleChange}
-          placeholder="+91 9876543210"
+          placeholder="e.g. 9876543210"
           error={errors.phone}
+          icon={<Phone className="w-4 h-4" />}
         />
         <TextInput
           label="WhatsApp / Alt No."
           name="alternatePhone"
           value={formData.alternatePhone}
           onChange={handleChange}
-          placeholder="+91 9876543211"
+          placeholder="e.g. 9876543211"
+          icon={<Phone className="w-4 h-4" />}
         />
         <TextInput
           label="Email Address"
@@ -243,15 +313,17 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           type="email"
           value={formData.email}
           onChange={handleChange}
-          placeholder="rahul.sharma@example.com"
+          placeholder="e.g. rahul.sharma@example.com"
           error={errors.email}
+          icon={<Mail className="w-4 h-4" />}
         />
+
         <TextInput
-          label="Address"
+          label="Residential Address"
           name="address"
           value={formData.address}
           onChange={handleChange}
-          placeholder="Flat / Street / Area"
+          placeholder="Flat / House No., Street, Landmark"
           className="sm:col-span-2"
         />
         <TextInput
@@ -261,6 +333,7 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           onChange={handleChange}
           placeholder="e.g. Indore"
         />
+
         <TextInput
           label="State"
           name="state"
@@ -277,16 +350,17 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
         />
       </FormSection>
 
-      {/* Section 3: Emergency Contact */}
+      {/* Section 3: Emergency Contact & Preferences */}
       <FormSection
         icon={<ShieldAlert className="w-4 h-4" />}
-        title="Emergency Contact"
+        title="Emergency Contact & Preferences"
         onReset={() =>
           setFormData((prev) => ({
             ...prev,
             emergencyContactName: '',
             emergencyContactRelation: '',
             emergencyContactPhone: '',
+            notes: '',
           }))
         }
       >
@@ -309,51 +383,29 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           name="emergencyContactPhone"
           value={formData.emergencyContactPhone}
           onChange={handleChange}
-          placeholder="+91 9876500000"
+          placeholder="e.g. 9876500000"
+          icon={<Phone className="w-4 h-4" />}
         />
-      </FormSection>
 
-      {/* Section 4: Additional Details & Member Source */}
-      <FormSection
-        icon={<FileText className="w-4 h-4" />}
-        title="Additional Details"
-        onReset={() =>
-          setFormData((prev) => ({
-            ...prev,
-            source: 'Walk-in',
-            notes: '',
-          }))
-        }
-      >
-        <SelectInput
-          label="Member Source"
-          name="source"
-          value={formData.source}
-          onChange={handleChange}
-          options={[
-            { label: 'Walk-in', value: 'Walk-in' },
-            { label: 'Instagram', value: 'Instagram' },
-            { label: 'Facebook', value: 'Facebook' },
-            { label: 'Referral', value: 'Referral' },
-            { label: 'Website', value: 'Website' },
-            { label: 'Advertisement', value: 'Advertisement' },
-            { label: 'Other', value: 'Other' },
-          ]}
-        />
         <TextAreaInput
-          label="Notes / Health Preferences"
+          label="Health Notes / Fitness Objectives"
           name="notes"
           value={formData.notes}
           onChange={handleChange}
-          placeholder="Any fitness goals, medical considerations, or operational notes..."
-          className="sm:col-span-2"
+          placeholder="Any previous injuries, medical conditions, workout goals, personal coaching preference..."
+          className="col-span-full"
         />
+      </FormSection>
 
-        {/* Section 5: Profile Photo Dropzone (Matching image-1.png upload slip) */}
+      {/* Section 4: Document & Profile Photo (Matching Booking Slip from image-1.png) */}
+      <FormSection
+        icon={<FileText className="w-4 h-4" />}
+        title="Member Photo & Documentation"
+      >
         <FileUploadDropzone
-          label="MEMBER PHOTO"
-          title="Upload Member Profile Picture"
-          subtitle="Click to browse • JPG, PNG (Max 5MB)"
+          label="MEMBER PHOTO / ID DOCUMENT"
+          title="Upload Member Profile Picture or ID Proof"
+          subtitle="Click to browse • JPG, PNG, PDF up to 5MB"
         />
       </FormSection>
     </form>

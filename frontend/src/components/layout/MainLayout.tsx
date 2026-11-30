@@ -1,17 +1,15 @@
 import React, { useState } from 'react';
 import { Sidebar } from './Sidebar';
-import { Topbar } from './Topbar';
+import { Menu, Dumbbell } from 'lucide-react';
 
 export interface MainLayoutProps {
   children: React.ReactNode;
-  dbStatus?: string;
   activeItem?: string;
   onNavigate?: (item: string) => void;
 }
 
 export const MainLayout: React.FC<MainLayoutProps> = ({
   children,
-  dbStatus,
   activeItem,
   onNavigate,
 }) => {
@@ -31,12 +29,25 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       />
 
       {/* Main Viewport Container */}
-      <div className="flex-1 flex flex-col lg:pl-72 min-w-0 pr-0 lg:pr-4 py-3">
+      <div className="flex-1 flex flex-col lg:pl-72 min-w-0 pr-0 lg:pr-4 py-4">
         <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
-          <Topbar
-            onToggleSidebar={() => setSidebarOpen(true)}
-            dbStatus={dbStatus}
-          />
+          {/* Mobile-only Header to open navigation drawer */}
+          <div className="lg:hidden flex items-center justify-between mb-5 px-1 py-1">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="p-2.5 rounded-2xl text-[#303943] bg-white/80 border border-slate-200/60 shadow-glass-sm hover:bg-white transition-colors"
+              aria-label="Open navigation menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center space-x-2.5">
+              <div className="p-2 bg-[#DCECF7] text-[#346CB0] rounded-xl">
+                <Dumbbell className="w-4 h-4" />
+              </div>
+              <span className="font-bold text-sm text-[#303943]">IronPulse Gym</span>
+            </div>
+          </div>
+
           <main className="space-y-6 pb-12">
             {children}
           </main>

@@ -17,6 +17,16 @@ export interface CreateMemberInput {
   emergencyContactPhone?: string;
   source?: string;
   notes?: string;
+  bloodGroup?: string;
+  height?: string;
+  weight?: string;
+  fitnessGoal?: string;
+  medicalConditions?: string;
+  injuries?: string;
+  allergies?: string;
+  fitnessExperience?: string;
+  referredBy?: string;
+  tags?: string[];
 }
 
 export interface UpdateMemberInput {
@@ -37,6 +47,40 @@ export interface UpdateMemberInput {
   emergencyContactRelation?: string;
   emergencyContactPhone?: string;
   source?: string;
+  notes?: string;
+  bloodGroup?: string;
+  height?: string;
+  weight?: string;
+  fitnessGoal?: string;
+  medicalConditions?: string;
+  injuries?: string;
+  allergies?: string;
+  fitnessExperience?: string;
+  referredBy?: string;
+  tags?: string[];
+}
+
+export interface CreateMembershipInput {
+  planId: string;
+  startDate: string;
+  endDate?: string;
+  finalAmount?: number;
+  discountAmount?: number;
+}
+
+export interface CreatePaymentInput {
+  membershipId?: string;
+  amount: number;
+  paymentMethod: string;
+  transactionReference?: string;
+  notes?: string;
+}
+
+export interface CreateAttendanceInput {
+  checkInAt?: string;
+  checkOutAt?: string;
+  method?: string;
+  status?: string;
   notes?: string;
 }
 

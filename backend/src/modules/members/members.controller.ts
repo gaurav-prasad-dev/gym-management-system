@@ -135,6 +135,73 @@ export class MembersController {
       next(error);
     }
   }
+
+  async getPlans(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId } = await resolveContext(req);
+      const plans = await membersService.getPlans(gymId);
+      sendSuccess(res, 'Membership plans retrieved successfully', plans);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createMembership(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId, actorUserId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const membership = await membersService.createMembership(
+        gymId,
+        memberId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendCreated(res, 'Membership assigned successfully', membership);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId, actorUserId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const payment = await membersService.createPayment(
+        gymId,
+        memberId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendCreated(res, 'Payment recorded successfully', payment);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async markAttendance(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId, actorUserId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const attendance = await membersService.markAttendance(
+        gymId,
+        memberId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendCreated(res, 'Attendance marked successfully', attendance);
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export const membersController = new MembersController();

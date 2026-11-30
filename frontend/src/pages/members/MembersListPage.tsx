@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { DataTable, ColumnDef, StatPill } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmationModal } from '../../components/common/ConfirmationModal';
-import { MapPin, Eye, Edit2, Archive, PowerOff, CheckCircle2 } from 'lucide-react';
+import { Breadcrumbs } from '../../components/common/Breadcrumbs';
+import { MapPin, Eye, Edit2, Archive, PowerOff, CheckCircle2, Dumbbell } from 'lucide-react';
 
 export interface MemberRecord {
   id: string;
@@ -20,6 +22,12 @@ export interface MemberRecord {
   source?: string | null;
   occupation?: string | null;
   createdAt: string;
+  memberships?: {
+    planNameSnapshot: string;
+    status: string;
+    startDate: string;
+    endDate: string;
+  }[];
 }
 
 interface MemberStats {
@@ -29,10 +37,10 @@ interface MemberStats {
   newThisMonth: number;
 }
 
-interface MembersListPageProps {
-  onNavigateAdd: () => void;
-  onNavigateDetail: (id: string) => void;
-  onNavigateEdit: (id: string) => void;
+export interface MembersListPageProps {
+  onNavigateAdd?: () => void;
+  onNavigateDetail?: (id: string) => void;
+  onNavigateEdit?: (id: string) => void;
 }
 
 export const MembersListPage: React.FC<MembersListPageProps> = ({
@@ -40,6 +48,23 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
   onNavigateDetail,
   onNavigateEdit,
 }) => {
+  const navigate = useNavigate();
+
+  const handleAdd = () => {
+    if (onNavigateAdd) onNavigateAdd();
+    else navigate('/members/add');
+  };
+
+  const handleDetail = (id: string) => {
+    if (onNavigateDetail) onNavigateDetail(id);
+    else navigate(`/members/${id}`);
+  };
+
+  const handleEdit = (id: string) => {
+    if (onNavigateEdit) onNavigateEdit(id);
+    else navigate(`/members/${id}/edit`);
+  };
+
   const [members, setMembers] = useState<MemberRecord[]>([]);
   const [stats, setStats] = useState<MemberStats>({
     totalMembers: 0,
@@ -140,7 +165,15 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     if (!activeModalMember) return;
     setModalLoading(true);
     try {
-      let endpoint = `/api/v1/members/${activeModalMember.id}/${activeModalMember.action}`;
+      let endpoint = '';
+      if (activeModalMember.action === 'activate') {
+        endpoint = `/api/v1/members/${activeModalMember.id}/activate`;
+      } else if (activeModalMember.action === 'deactivate') {
+        endpoint = `/api/v1/members/${activeModalMember.id}/deactivate`;
+      } else if (activeModalMember.action === 'archive') {
+        endpoint = `/api/v1/members/${activeModalMember.id}/archive`;
+      }
+
       const res = await fetch(endpoint, { method: 'PATCH' });
       if (res.ok) {
         setActiveModalMember(null);
@@ -151,6 +184,28 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     } finally {
       setModalLoading(false);
     }
+  };
+
+  // Export to CSV
+  const handleExport = () => {
+    if (members.length === 0) return;
+    const headers = ['Member Code', 'Full Name', 'Phone', 'City', 'Status', 'Registered At'];
+    const rows = members.map((m) => [
+      m.memberCode,
+      `"${m.fullName}"`,
+      m.phone,
+      `"${m.city || ''}"`,
+      m.status,
+      new Date(m.createdAt).toLocaleDateString('en-GB'),
+    ]);
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `members_export_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   // Stat Pills matching image.png top-right counters
@@ -165,7 +220,7 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     {
       key: 'srNo',
       label: 'Sr No',
-      width: 'w-16',
+      width: 'w-16 text-center',
       render: (_row, idx) => (
         <span className="text-[#84909D] font-semibold">
           {(page - 1) * limit + idx + 1}
@@ -180,8 +235,8 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
       filterPlaceholder: 'ID...',
       render: (row) => (
         <button
-          onClick={() => onNavigateDetail(row.id)}
-          className="font-bold text-[#346CB0] hover:underline hover:text-[#28558c] text-left"
+          onClick={() => handleDetail(row.id)}
+          className="font-bold text-[#2563EB] hover:underline hover:text-[#1D4ED8] text-left transition-colors cursor-pointer"
         >
           {row.memberCode}
         </button>
@@ -219,19 +274,18 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
         const initials = `${row.firstName?.[0] || ''}${row.lastName?.[0] || ''}`.toUpperCase();
         return (
           <div className="flex items-center space-x-3">
-            {/* Avatar Circle with Initials (image.png style) */}
-            <div className="w-8 h-8 rounded-full bg-[#303943] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
+            <div className="w-8 h-8 rounded-full bg-[#1E293B] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
               {initials || 'M'}
             </div>
             <div>
               <button
-                onClick={() => onNavigateDetail(row.id)}
-                className="font-bold text-[#303943] hover:text-[#346CB0] text-left block leading-tight"
+                onClick={() => handleDetail(row.id)}
+                className="font-bold text-[#1E293B] hover:text-[#2563EB] text-left block leading-tight cursor-pointer"
               >
                 {row.fullName}
               </button>
               {row.city && (
-                <div className="flex items-center space-x-1 text-[11px] text-[#84909D] mt-0.5">
+                <div className="flex items-center space-x-1 text-[11px] text-[#64748B] mt-0.5">
                   <MapPin className="w-3 h-3 text-slate-400" />
                   <span>{row.city}</span>
                 </div>
@@ -248,67 +302,112 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
       filterable: true,
       filterPlaceholder: 'Mobile...',
       render: (row) => (
-        <span className="font-semibold text-[#303943]">{row.phone}</span>
+        <span className="font-mono text-slate-700 font-medium">{row.phone}</span>
       ),
     },
     {
-      key: 'alternatePhone',
-      label: 'WhatsApp / Alt No',
-      render: (row) => (
-        <span className="text-[#84909D]">
-          {row.alternatePhone ? row.alternatePhone : '—'}
-        </span>
-      ),
+      key: 'currentMembership',
+      label: 'Current Membership',
+      sortable: false,
+      filterable: false,
+      render: (row) => {
+        const mem = row.memberships?.[0];
+        return (
+          <button
+            onClick={() => handleDetail(row.id)}
+            className="font-semibold text-[#346CB0] hover:underline text-left cursor-pointer"
+            title="View or assign membership"
+          >
+            {mem ? mem.planNameSnapshot : '+ Assign Plan'}
+          </button>
+        );
+      },
+    },
+    {
+      key: 'expiryDate',
+      label: 'Expiry Date',
+      sortable: false,
+      filterable: false,
+      render: (row) => {
+        const mem = row.memberships?.[0];
+        if (!mem?.endDate) return <span className="text-slate-400">—</span>;
+        const end = new Date(mem.endDate);
+        const isExpired = end < new Date();
+        return (
+          <span className={`font-mono text-xs ${isExpired ? 'text-rose-600 font-semibold' : 'text-slate-600'}`}>
+            {end.toLocaleDateString('en-GB')}
+          </span>
+        );
+      },
     },
     {
       key: 'actions',
       label: 'Actions',
-      width: 'w-28',
+      width: 'w-32 text-right',
       render: (row) => (
-        <div className="flex items-center space-x-1.5">
+        <div className="flex items-center justify-end space-x-1.5">
           <button
-            onClick={() => onNavigateDetail(row.id)}
+            onClick={() => handleDetail(row.id)}
+            title="Assign Membership / View Details"
+            className="p-1.5 rounded-lg text-[#346CB0] hover:bg-blue-50 transition-colors cursor-pointer"
+          >
+            <Dumbbell className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => handleDetail(row.id)}
             title="View Details"
-            className="p-1.5 rounded-lg text-[#84909D] hover:text-[#346CB0] hover:bg-blue-50 transition-colors"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-blue-50 transition-colors cursor-pointer"
           >
             <Eye className="w-4 h-4" />
           </button>
           <button
-            onClick={() => onNavigateEdit(row.id)}
+            onClick={() => handleEdit(row.id)}
             title="Edit Member"
-            className="p-1.5 rounded-lg text-[#84909D] hover:text-[#303943] hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#346CB0] hover:bg-slate-100 transition-colors cursor-pointer"
           >
-            <Edit2 className="w-3.5 h-3.5" />
+            <Edit2 className="w-4 h-4" />
           </button>
           {row.status === 'active' ? (
             <button
               onClick={() =>
-                setActiveModalMember({ id: row.id, name: row.fullName, action: 'deactivate' })
+                setActiveModalMember({
+                  id: row.id,
+                  name: row.fullName,
+                  action: 'deactivate',
+                })
               }
-              title="Deactivate Member"
-              className="p-1.5 rounded-lg text-[#84909D] hover:text-amber-600 hover:bg-amber-50 transition-colors"
+              title="Deactivate"
+              className="p-1.5 rounded-lg text-[#64748B] hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
             >
-              <PowerOff className="w-3.5 h-3.5" />
+              <PowerOff className="w-4 h-4" />
             </button>
           ) : (
             <button
               onClick={() =>
-                setActiveModalMember({ id: row.id, name: row.fullName, action: 'activate' })
+                setActiveModalMember({
+                  id: row.id,
+                  name: row.fullName,
+                  action: 'activate',
+                })
               }
-              title="Activate Member"
-              className="p-1.5 rounded-lg text-[#84909D] hover:text-emerald-600 hover:bg-emerald-50 transition-colors"
+              title="Activate"
+              className="p-1.5 rounded-lg text-[#64748B] hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
+              <CheckCircle2 className="w-4 h-4" />
             </button>
           )}
           <button
             onClick={() =>
-              setActiveModalMember({ id: row.id, name: row.fullName, action: 'archive' })
+              setActiveModalMember({
+                id: row.id,
+                name: row.fullName,
+                action: 'archive',
+              })
             }
-            title="Archive Member"
-            className="p-1.5 rounded-lg text-[#84909D] hover:text-rose-600 hover:bg-rose-50 transition-colors"
+            title="Archive"
+            className="p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
           >
-            <Archive className="w-3.5 h-3.5" />
+            <Archive className="w-4 h-4" />
           </button>
         </div>
       ),
@@ -316,14 +415,18 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
   ];
 
   return (
-    <>
+    <div>
+      {/* 1. Breadcrumbs */}
+      <Breadcrumbs items={[{ label: 'Members' }]} />
+
+      {/* 2. Data Table Component */}
       <DataTable
         title="Members"
-        subtitle="Active gym customer records, registrations, and status directory"
+        subtitle="Manage gym memberships, member profiles, statuses and renewals"
         statPills={statPills}
         primaryAction={{
-          label: 'New Member',
-          onClick: onNavigateAdd,
+          label: "+ New Member",
+          onClick: handleAdd,
         }}
         totalCountText={`${totalCount} Total Members`}
         columns={columns}
@@ -334,68 +437,67 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
           setSearch(val);
           setPage(1);
         }}
-        searchPlaceholder="Search member, phone, email, ID..."
+        searchPlaceholder="Search booking, customer, phone, ID..."
         columnFilters={columnFilters}
         onColumnFilterChange={handleColumnFilterChange}
         sortBy={sortBy}
         sortOrder={sortOrder}
         onSort={handleSort}
+        onExport={handleExport}
         pagination={{
           page,
           limit,
           total: totalCount,
           totalPages,
-          onPageChange: (p) => setPage(p),
-          onLimitChange: (l) => {
-            setLimit(l);
+          onPageChange: (newPage) => setPage(newPage),
+          onLimitChange: (newLimit) => {
+            setLimit(newLimit);
             setPage(1);
           },
         }}
         selectedIds={selectedIds}
-        onSelectAll={(checked) =>
-          setSelectedIds(checked ? members.map((m) => m.id) : [])
-        }
-        onSelectRow={(id, checked) =>
-          setSelectedIds((prev) =>
-            checked ? [...prev, id] : prev.filter((i) => i !== id)
-          )
-        }
-        getRowId={(r) => r.id}
+        onSelectAll={(checked) => {
+          if (checked) setSelectedIds(members.map((m) => m.id));
+          else setSelectedIds([]);
+        }}
+        onSelectRow={(id, checked) => {
+          if (checked) setSelectedIds((prev) => [...prev, id]);
+          else setSelectedIds((prev) => prev.filter((i) => i !== id));
+        }}
+        getRowId={(row) => row.id}
       />
 
-      {/* Confirmation Modal */}
-      <ConfirmationModal
-        isOpen={!!activeModalMember}
-        onClose={() => setActiveModalMember(null)}
-        onConfirm={handleConfirmAction}
-        isLoading={modalLoading}
-        title={
-          activeModalMember?.action === 'archive'
-            ? 'Archive Member'
-            : activeModalMember?.action === 'deactivate'
-            ? 'Deactivate Member'
-            : 'Activate Member'
-        }
-        message={
-          activeModalMember?.action === 'archive'
-            ? `Are you sure you want to archive '${activeModalMember?.name}'? Their profile will be hidden from active lists but historical billing and attendance records are permanently preserved.`
-            : `Are you sure you want to change status of '${activeModalMember?.name}' to ${activeModalMember?.action === 'activate' ? 'active' : 'inactive'}?`
-        }
-        confirmLabel={
-          activeModalMember?.action === 'archive'
-            ? 'Archive'
-            : activeModalMember?.action === 'deactivate'
-            ? 'Deactivate'
-            : 'Activate'
-        }
-        confirmVariant={
-          activeModalMember?.action === 'archive'
-            ? 'danger'
-            : activeModalMember?.action === 'deactivate'
-            ? 'warning'
-            : 'primary'
-        }
-      />
-    </>
+      {/* Status Transition Confirmation Modal */}
+      {activeModalMember && (
+        <ConfirmationModal
+          isOpen={true}
+          title={
+            activeModalMember.action === 'activate'
+              ? 'Activate Member'
+              : activeModalMember.action === 'deactivate'
+              ? 'Deactivate Member'
+              : 'Archive Member'
+          }
+          message={`Are you sure you want to ${activeModalMember.action} ${activeModalMember.name}? This will update their account status immediately.`}
+          confirmLabel={
+            activeModalMember.action === 'activate'
+              ? 'Activate'
+              : activeModalMember.action === 'deactivate'
+              ? 'Deactivate'
+              : 'Archive'
+          }
+          confirmVariant={
+            activeModalMember.action === 'activate'
+              ? 'primary'
+              : activeModalMember.action === 'archive'
+              ? 'danger'
+              : 'warning'
+          }
+          isLoading={modalLoading}
+          onConfirm={handleConfirmAction}
+          onClose={() => setActiveModalMember(null)}
+        />
+      )}
+    </div>
   );
 };

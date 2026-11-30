@@ -38,6 +38,16 @@ export const createMemberSchema = z.object({
     .nullable(),
   source: z.string().trim().max(50).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable(),
+  bloodGroup: z.string().trim().max(10).optional().nullable(),
+  height: z.string().trim().max(20).optional().nullable(),
+  weight: z.string().trim().max(20).optional().nullable(),
+  fitnessGoal: z.string().trim().max(100).optional().nullable(),
+  medicalConditions: z.string().trim().max(1000).optional().nullable(),
+  injuries: z.string().trim().max(1000).optional().nullable(),
+  allergies: z.string().trim().max(1000).optional().nullable(),
+  fitnessExperience: z.string().trim().max(50).optional().nullable(),
+  referredBy: z.string().trim().max(150).optional().nullable(),
+  tags: z.array(z.string().trim()).optional(),
 });
 
 export const updateMemberSchema = createMemberSchema.partial();
@@ -60,4 +70,28 @@ export const memberListQuerySchema = z.object({
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   sortBy: z.enum(['fullName', 'memberCode', 'createdAt', 'phone', 'city', 'status']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
+});
+
+export const createMembershipSchema = z.object({
+  planId: z.string().uuid('Invalid plan ID'),
+  startDate: z.string().min(1, 'Start date is required'),
+  endDate: z.string().optional(),
+  finalAmount: z.coerce.number().min(0).optional(),
+  discountAmount: z.coerce.number().min(0).optional().default(0),
+});
+
+export const createPaymentSchema = z.object({
+  membershipId: z.string().uuid('Invalid membership ID').optional().nullable(),
+  amount: z.coerce.number().positive('Amount must be greater than zero'),
+  paymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']),
+  transactionReference: z.string().trim().max(150).optional().nullable(),
+  notes: z.string().trim().max(1000).optional().nullable(),
+});
+
+export const createAttendanceSchema = z.object({
+  checkInAt: z.string().optional(),
+  checkOutAt: z.string().optional().nullable(),
+  method: z.enum(['manual', 'qr']).default('manual'),
+  status: z.string().default('present'),
+  notes: z.string().trim().max(500).optional().nullable(),
 });

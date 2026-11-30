@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
 import { FormSection } from '../../components/common/FormSection';
+import { Breadcrumbs } from '../../components/common/Breadcrumbs';
 import {
   TextInput,
   SelectInput,
@@ -11,22 +13,36 @@ import {
   ShieldAlert,
   FileText,
   Save,
-  ChevronRight,
   AlertCircle,
   CheckCircle2,
+  HeartPulse,
 } from 'lucide-react';
 
 interface EditMemberPageProps {
-  memberId: string;
-  onCancel: () => void;
-  onSuccess: () => void;
+  memberId?: string;
+  onCancel?: () => void;
+  onSuccess?: () => void;
 }
 
 export const EditMemberPage: React.FC<EditMemberPageProps> = ({
-  memberId,
+  memberId: propMemberId,
   onCancel,
   onSuccess,
 }) => {
+  const { id: paramMemberId } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const memberId = propMemberId || paramMemberId || '';
+
+  const handleCancel = () => {
+    if (onCancel) onCancel();
+    else navigate(`/members/${memberId}`);
+  };
+
+  const handleSuccess = () => {
+    if (onSuccess) onSuccess();
+    else navigate(`/members/${memberId}`);
+  };
+
   const [formData, setFormData] = useState({
     memberCode: '',
     firstName: '',
@@ -34,6 +50,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
     gender: 'male',
     dateOfBirth: '',
     occupation: '',
+    bloodGroup: 'O+',
     phone: '',
     alternatePhone: '',
     email: '',
@@ -44,7 +61,16 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
     emergencyContactName: '',
     emergencyContactRelation: '',
     emergencyContactPhone: '',
+    height: '',
+    weight: '',
+    fitnessGoal: '',
+    medicalConditions: '',
+    injuries: '',
+    allergies: '',
+    fitnessExperience: 'Intermediate (1-2 years)',
     source: 'Walk-in',
+    referredBy: '',
+    tags: '',
     notes: '',
   });
 
@@ -69,6 +95,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
               gender: m.gender || 'male',
               dateOfBirth: m.dateOfBirth ? m.dateOfBirth.slice(0, 10) : '',
               occupation: m.occupation || '',
+              bloodGroup: m.bloodGroup || 'O+',
               phone: m.phone || '',
               alternatePhone: m.alternatePhone || '',
               email: m.email || '',
@@ -79,7 +106,16 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
               emergencyContactName: m.emergencyContactName || '',
               emergencyContactRelation: m.emergencyContactRelation || '',
               emergencyContactPhone: m.emergencyContactPhone || '',
+              height: m.height || '',
+              weight: m.weight || '',
+              fitnessGoal: m.fitnessGoal || '',
+              medicalConditions: m.medicalConditions || '',
+              injuries: m.injuries || '',
+              allergies: m.allergies || '',
+              fitnessExperience: m.fitnessExperience || 'Intermediate (1-2 years)',
               source: m.source || 'Walk-in',
+              referredBy: m.referredBy || '',
+              tags: m.tags && Array.isArray(m.tags) ? m.tags.join(', ') : '',
               notes: m.notes || '',
             });
           }
@@ -125,9 +161,41 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
     setServerError(null);
 
     try {
+      const parsedTags = formData.tags
+        ? formData.tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [];
+
       const payload = {
-        ...formData,
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        gender: formData.gender,
         dateOfBirth: formData.dateOfBirth ? formData.dateOfBirth : undefined,
+        occupation: formData.occupation.trim() || undefined,
+        bloodGroup: formData.bloodGroup.trim() || undefined,
+        phone: formData.phone.trim(),
+        alternatePhone: formData.alternatePhone.trim() || undefined,
+        email: formData.email.trim() || undefined,
+        address: formData.address.trim() || undefined,
+        city: formData.city.trim() || undefined,
+        state: formData.state.trim() || undefined,
+        pincode: formData.pincode.trim() || undefined,
+        emergencyContactName: formData.emergencyContactName.trim() || undefined,
+        emergencyContactRelation: formData.emergencyContactRelation.trim() || undefined,
+        emergencyContactPhone: formData.emergencyContactPhone.trim() || undefined,
+        height: formData.height.trim() || undefined,
+        weight: formData.weight.trim() || undefined,
+        fitnessGoal: formData.fitnessGoal.trim() || undefined,
+        medicalConditions: formData.medicalConditions.trim() || undefined,
+        injuries: formData.injuries.trim() || undefined,
+        allergies: formData.allergies.trim() || undefined,
+        fitnessExperience: formData.fitnessExperience.trim() || undefined,
+        source: formData.source,
+        referredBy: formData.referredBy.trim() || undefined,
+        tags: parsedTags,
+        notes: formData.notes.trim() || undefined,
       };
 
       const res = await fetch(`/api/v1/members/${memberId}`, {
@@ -138,13 +206,13 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.message || 'Failed to update member');
+        throw new Error(json.message || 'Failed to update member profile');
       }
 
       setSuccessMsg('Member profile updated successfully');
       setTimeout(() => {
-        onSuccess();
-      }, 800);
+        handleSuccess();
+      }, 700);
     } catch (err: any) {
       setServerError(err.message || 'Failed to update member');
     } finally {
@@ -154,41 +222,42 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
 
   if (isLoading) {
     return (
-      <div className="py-20 text-center text-xs text-[#84909D]">
-        Loading member information...
+      <div className="py-20 flex flex-col items-center justify-center space-y-3">
+        <div className="w-8 h-8 border-3 border-[#346CB0] border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs text-[#84909D]">Loading member information...</span>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {/* 1. Header with Breadcrumbs & Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-slate-200/50">
-        <div className="flex items-center space-x-2 text-xs font-semibold text-[#84909D]">
-          <span>Members</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-          <span className="text-[#303943] font-bold">Edit Profile</span>
-          <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#EBF3FB] text-[#346CB0] font-mono text-[11px] font-bold border border-blue-200/60 ml-2">
-            {formData.memberCode}
-          </span>
-        </div>
+    <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-12">
+      {/* 1. Sticky Header with Breadcrumbs & Action Bar */}
+      <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-3.5 border-b border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6 transition-all">
+        <Breadcrumbs
+          items={[
+            { label: 'Members', to: '/members' },
+            { label: formData.memberCode || 'Member Profile', to: `/members/${memberId}` },
+            { label: 'Edit Profile' },
+          ]}
+          className="mb-0"
+        />
 
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-3 shrink-0">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={handleCancel}
             disabled={isSubmitting}
-            className="px-4 py-2 rounded-xl border border-slate-200/80 bg-white hover:bg-slate-50 text-xs font-bold text-[#84909D] hover:text-[#303943] shadow-xs transition-colors"
+            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-[#475569] hover:text-[#0F172A] shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="inline-flex items-center space-x-2 px-5 py-2 rounded-xl bg-[#303943] hover:bg-[#1E252D] text-white text-xs font-bold shadow-glass transition-all duration-150 disabled:opacity-50"
+            className="inline-flex items-center space-x-2 px-6 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all duration-150 disabled:opacity-50 cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>{isSubmitting ? 'Saving...' : 'Save Changes'}</span>
+            <Save className="w-4 h-4 stroke-[2.25]" />
+            <span>{isSubmitting ? 'Saving...' : 'Save Profile'}</span>
           </button>
         </div>
       </div>
@@ -208,7 +277,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
       )}
 
       {/* Section 1: Personal Information */}
-      <FormSection icon={<User className="w-4 h-4 text-[#346CB0]" />} title="Personal Information">
+      <FormSection icon={<User className="w-4 h-4 text-[#346CB0]" />} title="1. Personal Information">
         <TextInput
           label="First Name"
           name="firstName"
@@ -243,6 +312,22 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
           value={formData.dateOfBirth}
           onChange={handleChange}
         />
+        <SelectInput
+          label="Blood Group"
+          name="bloodGroup"
+          value={formData.bloodGroup}
+          onChange={handleChange}
+          options={[
+            { label: 'O+', value: 'O+' },
+            { label: 'A+', value: 'A+' },
+            { label: 'B+', value: 'B+' },
+            { label: 'AB+', value: 'AB+' },
+            { label: 'O-', value: 'O-' },
+            { label: 'A-', value: 'A-' },
+            { label: 'B-', value: 'B-' },
+            { label: 'AB-', value: 'AB-' },
+          ]}
+        />
         <TextInput
           label="Occupation"
           name="occupation"
@@ -252,7 +337,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
       </FormSection>
 
       {/* Section 2: Contact Information */}
-      <FormSection icon={<Phone className="w-4 h-4 text-[#346CB0]" />} title="Contact Information">
+      <FormSection icon={<Phone className="w-4 h-4 text-[#346CB0]" />} title="2. Contact Information">
         <TextInput
           label="Mobile No."
           name="phone"
@@ -275,7 +360,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
           onChange={handleChange}
         />
         <TextInput
-          label="Address"
+          label="Residential Address"
           name="address"
           value={formData.address}
           onChange={handleChange}
@@ -304,7 +389,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
       {/* Section 3: Emergency Contact */}
       <FormSection
         icon={<ShieldAlert className="w-4 h-4 text-[#346CB0]" />}
-        title="Emergency Contact"
+        title="3. Emergency Contact"
       >
         <TextInput
           label="Contact Person Name"
@@ -326,8 +411,68 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
         />
       </FormSection>
 
-      {/* Section 4: Additional Details */}
-      <FormSection icon={<FileText className="w-4 h-4 text-[#346CB0]" />} title="Additional Details">
+      {/* Section 4: Health & Fitness Information */}
+      <FormSection
+        icon={<HeartPulse className="w-4 h-4 text-[#346CB0]" />}
+        title="4. Health & Fitness Information"
+      >
+        <TextInput
+          label="Height (e.g. 175 cm)"
+          name="height"
+          value={formData.height}
+          onChange={handleChange}
+        />
+        <TextInput
+          label="Weight (e.g. 74 kg)"
+          name="weight"
+          value={formData.weight}
+          onChange={handleChange}
+        />
+        <TextInput
+          label="Fitness Goal"
+          name="fitnessGoal"
+          placeholder="e.g. Muscle Hypertrophy & Fat Loss"
+          value={formData.fitnessGoal}
+          onChange={handleChange}
+        />
+        <SelectInput
+          label="Fitness Experience"
+          name="fitnessExperience"
+          value={formData.fitnessExperience}
+          onChange={handleChange}
+          options={[
+            { label: 'Beginner (0-6 months)', value: 'Beginner (0-6 months)' },
+            { label: 'Intermediate (1-2 years)', value: 'Intermediate (1-2 years)' },
+            { label: 'Advanced (3+ years)', value: 'Advanced (3+ years)' },
+            { label: 'Athlete / Professional', value: 'Athlete / Professional' },
+          ]}
+        />
+        <TextInput
+          label="Medical Conditions"
+          name="medicalConditions"
+          placeholder="e.g. None or Asthma"
+          value={formData.medicalConditions}
+          onChange={handleChange}
+        />
+        <TextInput
+          label="Existing Injuries"
+          name="injuries"
+          placeholder="e.g. None or Past knee strain"
+          value={formData.injuries}
+          onChange={handleChange}
+        />
+        <TextInput
+          label="Allergies"
+          name="allergies"
+          placeholder="e.g. None or Peanut sensitivity"
+          value={formData.allergies}
+          onChange={handleChange}
+          className="sm:col-span-2"
+        />
+      </FormSection>
+
+      {/* Section 5: Additional Details */}
+      <FormSection icon={<FileText className="w-4 h-4 text-[#346CB0]" />} title="5. Additional Details">
         <SelectInput
           label="Member Source"
           name="source"
@@ -343,8 +488,22 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
             { label: 'Other', value: 'Other' },
           ]}
         />
+        <TextInput
+          label="Referred By"
+          name="referredBy"
+          placeholder="Name of referrer"
+          value={formData.referredBy}
+          onChange={handleChange}
+        />
+        <TextInput
+          label="Tags (comma separated)"
+          name="tags"
+          placeholder="VIP, Morning Batch, Personal Training"
+          value={formData.tags}
+          onChange={handleChange}
+        />
         <TextAreaInput
-          label="Notes / Preferences"
+          label="Notes / Special Instructions"
           name="notes"
           value={formData.notes}
           onChange={handleChange}
