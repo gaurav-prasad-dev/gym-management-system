@@ -9,6 +9,12 @@ import { AddMemberPage } from './pages/members/AddMemberPage';
 import { MemberDetailPage } from './pages/members/MemberDetailPage';
 import { EditMemberPage } from './pages/members/EditMemberPage';
 import { MembershipsPage } from './pages/memberships/MembershipsPage';
+import { MasterMembershipPage } from './pages/memberships/MasterMembershipPage';
+import { SchemesPage } from './pages/memberships/SchemesPage';
+import { RenewalsPage } from './pages/memberships/RenewalsPage';
+import { AddMembershipPlanPage } from './pages/memberships/AddMembershipPlanPage';
+import { EditMembershipPlanPage } from './pages/memberships/EditMembershipPlanPage';
+import { AssignMembershipPage } from './pages/memberships/AssignMembershipPage';
 import { Calendar } from 'lucide-react';
 
 function DashboardView() {
@@ -76,6 +82,14 @@ export default function App() {
           <Route path="/members/:id" element={<MemberDetailPage />} />
           <Route path="/members/:id/edit" element={<EditMemberPage />} />
           <Route path="/memberships" element={<MembershipsPage />} />
+          <Route path="/memberships/schemes" element={<SchemesPage />} />
+          <Route path="/memberships/renewals" element={<RenewalsPage />} />
+          <Route path="/memberships/new" element={<MasterMembershipPage />} />
+          <Route path="/memberships/master" element={<MasterMembershipPage />} />
+          <Route path="/memberships/enroll" element={<MasterMembershipPage />} />
+          <Route path="/memberships/plans/new" element={<AddMembershipPlanPage />} />
+          <Route path="/memberships/plans/:id/edit" element={<EditMembershipPlanPage />} />
+          <Route path="/memberships/assign" element={<AssignMembershipPage />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </MainLayout>

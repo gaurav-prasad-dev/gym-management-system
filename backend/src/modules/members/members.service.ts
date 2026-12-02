@@ -166,6 +166,10 @@ export class MembersService {
         memberships: {
           include: {
             plan: true,
+            scheme: true,
+            freezePeriods: {
+              orderBy: { createdAt: 'desc' },
+            },
             assignedBy: {
               select: { id: true, fullName: true },
             },

@@ -32,6 +32,8 @@ model Gym {
   members   Member[]
   membershipPlans MembershipPlan[]
   memberMemberships MemberMembership[]
+  schemes           MembershipScheme[]
+  freezePeriods     MembershipFreezePeriod[]
   payments Payment[]
   attendance Attendance[]
 
@@ -72,6 +74,8 @@ model User {
   auditLogs AuditLog[]
   createdMembers Member[]
   assignedMemberships MemberMembership[] @relation("AssignedMemberships")
+  createdSchemes       MembershipScheme[]       @relation("CreatedSchemes")
+  createdFreezePeriods MembershipFreezePeriod[] @relation("CreatedFreezePeriods")
   recordedPayments Payment[] @relation("RecordedPayments")
   markedAttendance Attendance[] @relation("MarkedAttendance")
 
@@ -261,27 +265,38 @@ model MembershipPlan {
 
 // 12. Member Memberships (Subscriptions / Purchases)
 model MemberMembership {
-  id                String    @id @default(uuid()) @db.Uuid
-  gymId             String    @map("gym_id") @db.Uuid
-  memberId          String    @map("member_id") @db.Uuid
-  planId            String?   @map("plan_id") @db.Uuid
-  membershipCode    String    @map("membership_code") @db.VarChar(50)
-  startDate         DateTime  @map("start_date") @db.Date
-  endDate           DateTime  @map("end_date") @db.Date
-  planNameSnapshot  String    @map("plan_name_snapshot") @db.VarChar(150)
-  planPriceSnapshot Decimal   @map("plan_price_snapshot") @db.Decimal(12, 2)
-  finalAmount       Decimal   @map("final_amount") @db.Decimal(12, 2)
-  discountAmount    Decimal   @default(0) @map("discount_amount") @db.Decimal(12, 2)
-  status            String    @default("active") @db.VarChar(20) // 'active', 'expired', 'upcoming', 'frozen', 'cancelled'
-  assignedById      String?   @map("assigned_by_id") @db.Uuid
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  id                   String    @id @default(uuid()) @db.Uuid
+  gymId                String    @map("gym_id") @db.Uuid
+  memberId             String    @map("member_id") @db.Uuid
+  planId               String?   @map("plan_id") @db.Uuid
+  schemeId             String?   @map("scheme_id") @db.Uuid
+  membershipCode       String    @map("membership_code") @db.VarChar(50)
+  startDate            DateTime  @map("start_date") @db.Date
+  endDate              DateTime  @map("end_date") @db.Date
+  originalEndDate      DateTime? @map("original_end_date") @db.Date
+  planNameSnapshot     String    @map("plan_name_snapshot") @db.VarChar(150)
+  planPriceSnapshot    Decimal   @map("plan_price_snapshot") @db.Decimal(12, 2)
+  schemeNameSnapshot   String?   @map("scheme_name_snapshot") @db.VarChar(150)
+  schemeCodeSnapshot   String?   @map("scheme_code_snapshot") @db.VarChar(50)
+  schemeDiscountAmount Decimal   @default(0) @map("scheme_discount_amount") @db.Decimal(12, 2)
+  manualDiscountAmount Decimal   @default(0) @map("manual_discount_amount") @db.Decimal(12, 2)
+  discountAmount       Decimal   @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  finalAmount          Decimal   @map("final_amount") @db.Decimal(12, 2)
+  status               String    @default("active") @db.VarChar(20) // 'active', 'expired', 'upcoming', 'frozen', 'cancelled'
+  freezeDays           Int       @default(0) @map("freeze_days")
+  previousMembershipId String?   @map("previous_membership_id") @db.Uuid
+  notes                String?   @db.Text
+  assignedById         String?   @map("assigned_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
-  gym        Gym             @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  member     Member          @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  plan       MembershipPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
-  assignedBy User?           @relation("AssignedMemberships", fields: [assignedById], references: [id], onDelete: SetNull)
-  payments   Payment[]
+  gym           Gym                      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member        Member                   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  plan          MembershipPlan?          @relation(fields: [planId], references: [id], onDelete: SetNull)
+  scheme        MembershipScheme?        @relation(fields: [schemeId], references: [id], onDelete: SetNull)
+  assignedBy    User?                    @relation("AssignedMemberships", fields: [assignedById], references: [id], onDelete: SetNull)
+  freezePeriods MembershipFreezePeriod[]
+  payments      Payment[]
 
   @@index([gymId, memberId])
   @@index([gymId, status])
@@ -334,4 +349,56 @@ model Attendance {
   @@index([gymId, memberId])
   @@index([gymId, checkInAt])
   @@map("attendance")
+}
+
+// 15. Membership Schemes (Promotional Offers)
+model MembershipScheme {
+  id                String    @id @default(uuid()) @db.Uuid
+  gymId             String    @map("gym_id") @db.Uuid
+  name              String    @db.VarChar(150)
+  code              String    @db.VarChar(50)
+  description       String?   @db.Text
+  discountType      String    @map("discount_type") @db.VarChar(30) // 'fixed_amount', 'percentage', 'special_price'
+  discountValue     Decimal   @map("discount_value") @db.Decimal(12, 2)
+  startDate         DateTime  @map("start_date") @db.Date
+  endDate           DateTime  @map("end_date") @db.Date
+  usageLimit        Int?      @map("usage_limit")
+  usedCount         Int       @default(0) @map("used_count")
+  memberEligibility String    @default("all") @map("member_eligibility") @db.VarChar(30) // 'all', 'new_members', 'existing_members'
+  applicablePlanIds String[]  @default([]) @map("applicable_plan_ids") // empty array = all plans
+  status            String    @default("active") @db.VarChar(20) // 'active', 'inactive'
+  createdById       String?   @map("created_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  gym         Gym                @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  createdBy   User?              @relation("CreatedSchemes", fields: [createdById], references: [id], onDelete: SetNull)
+  memberships MemberMembership[]
+
+  @@unique([gymId, code])
+  @@index([gymId, status])
+  @@index([gymId, startDate, endDate])
+  @@map("membership_schemes")
+}
+
+// 16. Membership Freeze Periods
+model MembershipFreezePeriod {
+  id             String    @id @default(uuid()) @db.Uuid
+  gymId          String    @map("gym_id") @db.Uuid
+  membershipId   String    @map("membership_id") @db.Uuid
+  startDate      DateTime  @map("start_date") @db.Date
+  endDate        DateTime  @map("end_date") @db.Date
+  actualEndDate  DateTime? @map("actual_end_date") @db.Date
+  reason         String?   @db.Text
+  status         String    @default("active") @db.VarChar(20) // 'active', 'completed', 'cancelled'
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  gym        Gym              @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  membership MemberMembership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  createdBy  User?            @relation("CreatedFreezePeriods", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([gymId, membershipId])
+  @@index([gymId, status])
+  @@map("membership_freeze_periods")
 }

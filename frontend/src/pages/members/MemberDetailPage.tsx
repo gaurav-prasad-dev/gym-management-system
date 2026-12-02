@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { Breadcrumbs } from '../../components/common/Breadcrumbs';
 import {
@@ -24,6 +24,13 @@ import {
   X,
   Building2,
   User,
+  Snowflake,
+  RefreshCw,
+  Sliders,
+  ShieldCheck,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
 } from 'lucide-react';
 
 interface GymBranch {
@@ -42,19 +49,38 @@ interface Plan {
   description?: string;
 }
 
+interface FreezePeriod {
+  id: string;
+  startDate: string;
+  endDate: string;
+  actualEndDate?: string | null;
+  reason?: string | null;
+  status: string;
+  createdAt: string;
+}
+
 interface MembershipRecord {
   id: string;
   membershipCode: string;
   startDate: string;
   endDate: string;
+  originalEndDate?: string | null;
   planNameSnapshot: string;
   planPriceSnapshot: number;
+  schemeNameSnapshot?: string | null;
+  schemeCodeSnapshot?: string | null;
+  schemeDiscountAmount?: number;
+  manualDiscountAmount?: number;
+  freezeDays?: number;
   finalAmount: number;
   discountAmount: number;
   status: string;
+  notes?: string | null;
   plan?: Plan | null;
+  scheme?: any | null;
   assignedBy?: { id: string; fullName: string } | null;
   payments?: { id: string; amount: number; status: string }[];
+  freezePeriods?: FreezePeriod[];
 }
 
 interface PaymentRecord {
@@ -148,28 +174,64 @@ interface MemberData {
 export const MemberDetailPage: React.FC = () => {
   const { id: paramMemberId } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const memberId = paramMemberId || '';
+
+  const initialTab = searchParams.get('tab') as any;
+  const [activeTab, setActiveTab] = useState<'profile' | 'membership' | 'payments' | 'attendance' | 'history'>(
+    ['profile', 'membership', 'payments', 'attendance', 'history'].includes(initialTab) ? initialTab : 'profile'
+  );
 
   const [member, setMember] = useState<MemberData | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<'profile' | 'membership' | 'payments' | 'attendance' | 'history'>('profile');
 
   // Attendance Date Filter
   const [attendanceFilter, setAttendanceFilter] = useState<'all' | 'today' | 'this_week' | 'this_month'>('all');
 
   // Modals
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
+  const [isFreezeModalOpen, setIsFreezeModalOpen] = useState(false);
+  const [isUnfreezeModalOpen, setIsUnfreezeModalOpen] = useState(false);
+  const [isChangePlanModalOpen, setIsChangePlanModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isAttendanceModalOpen, setIsAttendanceModalOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<PaymentRecord | null>(null);
+  const [expandedFreezeMembershipIds, setExpandedFreezeMembershipIds] = useState<string[]>([]);
 
   // Forms
   const [renewForm, setRenewForm] = useState({
+    membershipId: '',
     planId: '',
+    renewalPolicy: 'after_expiry' as 'after_expiry' | 'immediately',
     startDate: new Date().toISOString().slice(0, 10),
     discountAmount: 0,
+    manualDiscountAmount: 0,
     finalAmount: 0,
+    initialPaymentAmount: 0,
+    initialPaymentMethod: 'upi' as 'cash' | 'upi' | 'card' | 'bank_transfer',
+    paymentReference: '',
+    notes: '',
+  });
+
+  const [freezeForm, setFreezeForm] = useState({
+    membershipId: '',
+    startDate: new Date().toISOString().slice(0, 10),
+    endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    reason: 'Medical recovery / Temporary travel',
+  });
+
+  const [unfreezeMembershipId, setUnfreezeMembershipId] = useState('');
+  const [unfreezeReason, setUnfreezeReason] = useState('Member resumed training');
+
+  const [changePlanForm, setChangePlanForm] = useState({
+    membershipId: '',
+    newPlanId: '',
+    effectiveDate: new Date().toISOString().slice(0, 10),
+    adjustmentAmount: 0,
+    paymentMethod: 'upi' as 'cash' | 'upi' | 'card' | 'bank_transfer',
+    paymentReference: '',
+    notes: '',
   });
 
   const [paymentForm, setPaymentForm] = useState({
@@ -187,6 +249,7 @@ export const MemberDetailPage: React.FC = () => {
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Fetch Member Details
   const fetchMember = async () => {
@@ -199,7 +262,7 @@ export const MemberDetailPage: React.FC = () => {
         if (json.success && json.data) {
           setMember(json.data);
           // Set default membership in payment form if active exists
-          const activeMem = json.data.memberships?.find((m: MembershipRecord) => m.status === 'active');
+          const activeMem = json.data.memberships?.find((m: MembershipRecord) => m.status === 'active' || m.status === 'frozen');
           if (activeMem) {
             setPaymentForm((prev) => ({
               ...prev,
@@ -219,17 +282,19 @@ export const MemberDetailPage: React.FC = () => {
   // Fetch Plans for modals
   const fetchPlans = async () => {
     try {
-      const res = await fetch('/api/v1/members/plans');
+      const res = await fetch('/api/v1/memberships/plans');
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data) {
-          setPlans(json.data);
-          if (json.data.length > 0 && !renewForm.planId) {
-            const firstPlan = json.data[0];
+          const activePlans = json.data.filter((p: Plan) => (p as any).status !== 'inactive');
+          setPlans(activePlans);
+          if (activePlans.length > 0 && !renewForm.planId) {
+            const firstPlan = activePlans[0];
             setRenewForm((prev) => ({
               ...prev,
               planId: firstPlan.id,
               finalAmount: Number(firstPlan.price),
+              initialPaymentAmount: Number(firstPlan.price),
             }));
           }
         }
@@ -249,10 +314,12 @@ export const MemberDetailPage: React.FC = () => {
     const selected = plans.find((p) => p.id === planId);
     if (selected) {
       const price = Number(selected.price);
+      const net = Math.max(0, price - renewForm.manualDiscountAmount);
       setRenewForm((prev) => ({
         ...prev,
         planId,
-        finalAmount: Math.max(0, price - prev.discountAmount),
+        finalAmount: net,
+        initialPaymentAmount: net,
       }));
     }
   };
@@ -260,32 +327,153 @@ export const MemberDetailPage: React.FC = () => {
   const handleDiscountChange = (discount: number) => {
     const selected = plans.find((p) => p.id === renewForm.planId);
     const price = selected ? Number(selected.price) : 0;
+    const net = Math.max(0, price - discount);
     setRenewForm((prev) => ({
       ...prev,
+      manualDiscountAmount: discount,
       discountAmount: discount,
-      finalAmount: Math.max(0, price - discount),
+      finalAmount: net,
+      initialPaymentAmount: net,
     }));
   };
 
+  // Submit Renew Membership
   const handleCreateMembershipSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!renewForm.planId) return;
     setIsSubmitting(true);
+    setActionError(null);
     try {
-      const res = await fetch(`/api/v1/members/${memberId}/memberships`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(renewForm),
-      });
-      if (res.ok) {
-        setIsRenewModalOpen(false);
-        await fetchMember();
+      let res;
+      if (renewForm.membershipId) {
+        res = await fetch(`/api/v1/memberships/${renewForm.membershipId}/renew`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            planId: renewForm.planId,
+            renewalPolicy: renewForm.renewalPolicy,
+            startDate: renewForm.startDate,
+            manualDiscountAmount: renewForm.manualDiscountAmount,
+            initialPaymentAmount: renewForm.initialPaymentAmount,
+            initialPaymentMethod: renewForm.initialPaymentMethod,
+            paymentReference: renewForm.paymentReference || undefined,
+            notes: renewForm.notes || undefined,
+          }),
+        });
+      } else {
+        res = await fetch(`/api/v1/members/${memberId}/memberships`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(renewForm),
+        });
       }
-    } catch (err) {
-      console.error('Failed to create membership:', err);
+
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Failed to renew membership');
+      }
+
+      setIsRenewModalOpen(false);
+      await fetchMember();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to renew membership');
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  // Freeze Membership
+  const handleFreezeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!freezeForm.membershipId) return;
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/v1/memberships/${freezeForm.membershipId}/freeze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          startDate: freezeForm.startDate,
+          endDate: freezeForm.endDate,
+          reason: freezeForm.reason,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Failed to freeze membership');
+      }
+      setIsFreezeModalOpen(false);
+      await fetchMember();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to freeze membership');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Unfreeze Membership
+  const handleUnfreezeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unfreezeMembershipId) return;
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/v1/memberships/${unfreezeMembershipId}/unfreeze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: unfreezeReason,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Failed to unfreeze membership');
+      }
+      setIsUnfreezeModalOpen(false);
+      await fetchMember();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to unfreeze membership');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Change / Upgrade Plan
+  const handleChangePlanSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changePlanForm.membershipId || !changePlanForm.newPlanId) return;
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/v1/memberships/${changePlanForm.membershipId}/change-plan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          newPlanId: changePlanForm.newPlanId,
+          effectiveDate: changePlanForm.effectiveDate,
+          adjustmentAmount: Number(changePlanForm.adjustmentAmount || 0),
+          paymentMethod: changePlanForm.paymentMethod,
+          paymentReference: changePlanForm.paymentReference || undefined,
+          notes: changePlanForm.notes || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Failed to change membership plan');
+      }
+      setIsChangePlanModalOpen(false);
+      await fetchMember();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to change membership plan');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const toggleFreezeHistory = (memId: string) => {
+    setExpandedFreezeMembershipIds((prev) =>
+      prev.includes(memId) ? prev.filter((id) => id !== memId) : [...prev, memId]
+    );
   };
 
   const handlePaymentSubmit = async (e: React.FormEvent) => {
@@ -358,7 +546,7 @@ export const MemberDetailPage: React.FC = () => {
 
   // Derived helpers
   const initials = `${member.firstName?.[0] || ''}${member.lastName?.[0] || ''}`.toUpperCase();
-  const activeMembership = member.memberships.find((m) => m.status === 'active');
+  const activeMembership = member.memberships.find((m) => m.status === 'active' || m.status === 'frozen');
 
   // Age calculation
   const computeAge = (dobString?: string | null) => {
@@ -421,10 +609,7 @@ export const MemberDetailPage: React.FC = () => {
               <span>Back</span>
             </button>
             <button
-              onClick={() => {
-                setActiveTab('membership');
-                setIsRenewModalOpen(true);
-              }}
+              onClick={() => navigate(`/memberships/new?memberId=${member.id}`)}
               className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-[#346CB0] hover:bg-blue-600 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               <Dumbbell className="w-3.5 h-3.5 text-blue-200" />
@@ -944,30 +1129,62 @@ export const MemberDetailPage: React.FC = () => {
           {/* TAB 2: MEMBERSHIP TAB */}
           {activeTab === 'membership' && (
             <div className="space-y-5">
-              {/* Active Plan Banner */}
-              <div className="bg-gradient-to-r from-[#0F172A] to-[#1E293B] text-white rounded-2xl p-6 shadow-md border border-slate-700">
+              {/* Active / Frozen Plan Banner */}
+              <div className={`text-white rounded-2xl p-6 shadow-md border ${
+                activeMembership?.status === 'frozen'
+                  ? 'bg-gradient-to-r from-[#0F2B48] to-[#1E4976] border-cyan-700/60'
+                  : 'bg-gradient-to-r from-[#0F172A] to-[#1E293B] border-slate-700'
+              }`}>
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
-                      Current Subscription
-                    </span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center space-x-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
+                        Current Subscription
+                      </span>
+                      {activeMembership?.status === 'frozen' ? (
+                        <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-[10px] font-bold uppercase tracking-wider">
+                          <Snowflake className="w-3 h-3 animate-pulse" />
+                          <span>Membership Frozen</span>
+                        </span>
+                      ) : activeMembership ? (
+                        <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wider">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Active</span>
+                        </span>
+                      ) : null}
+                    </div>
+
                     <h3 className="text-xl font-extrabold text-white">
                       {activeMembership ? activeMembership.planNameSnapshot : 'No Active Membership'}
                     </h3>
+
                     {activeMembership ? (
-                      <p className="text-xs text-slate-300">
-                        Valid from {new Date(activeMembership.startDate).toLocaleDateString('en-GB')} to{' '}
-                        {new Date(activeMembership.endDate).toLocaleDateString('en-GB')}
-                      </p>
+                      <div className="space-y-0.5 text-xs text-slate-300">
+                        <p>
+                          Code: <strong className="font-mono text-blue-200">{activeMembership.membershipCode}</strong> &bull; Valid from{' '}
+                          {new Date(activeMembership.startDate).toLocaleDateString('en-GB')} to{' '}
+                          {new Date(activeMembership.endDate).toLocaleDateString('en-GB')}
+                          {activeMembership.freezeDays ? (
+                            <span className="ml-1.5 text-cyan-300 font-semibold">
+                              (+{activeMembership.freezeDays} days freeze extension)
+                            </span>
+                          ) : null}
+                        </p>
+                        {activeMembership.schemeNameSnapshot && (
+                          <p className="text-[11px] text-emerald-300 font-medium">
+                            Purchased under scheme: <strong>{activeMembership.schemeNameSnapshot}</strong> ({activeMembership.schemeCodeSnapshot})
+                          </p>
+                        )}
+                      </div>
                     ) : (
                       <p className="text-xs text-slate-400">
-                        This member does not have an active gym plan. Renew or assign a new plan below.
+                        This member does not have an active gym plan. Enroll in a new package or renew below.
                       </p>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    {activeMembership && (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {activeMembership && activeMembership.status === 'active' && (
                       <div className="px-4 py-2 rounded-xl bg-white/10 backdrop-blur-sm border border-white/20 text-center">
                         <span className="block text-[10px] font-semibold text-slate-300 uppercase">Remaining</span>
                         <span className="text-base font-extrabold text-emerald-400">
@@ -975,12 +1192,89 @@ export const MemberDetailPage: React.FC = () => {
                         </span>
                       </div>
                     )}
+
+                    {/* Action buttons on active/frozen membership */}
+                    {activeMembership?.status === 'frozen' ? (
+                      <button
+                        onClick={() => {
+                          setUnfreezeMembershipId(activeMembership.id);
+                          setUnfreezeReason('Member resumed workout');
+                          setIsUnfreezeModalOpen(true);
+                        }}
+                        className="inline-flex items-center space-x-1.5 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      >
+                        <Snowflake className="w-4 h-4" />
+                        <span>Unfreeze Membership</span>
+                      </button>
+                    ) : activeMembership ? (
+                      <>
+                        <button
+                          onClick={() => {
+                            setRenewForm({
+                              membershipId: activeMembership.id,
+                              planId: activeMembership.plan?.id || plans[0]?.id || '',
+                              renewalPolicy: 'after_expiry',
+                              startDate: new Date(activeMembership.endDate).toISOString().slice(0, 10),
+                              discountAmount: 0,
+                              manualDiscountAmount: 0,
+                              finalAmount: Number(activeMembership.planPriceSnapshot || 0),
+                              initialPaymentAmount: Number(activeMembership.planPriceSnapshot || 0),
+                              initialPaymentMethod: 'upi',
+                              paymentReference: '',
+                              notes: `Renewed from ${activeMembership.membershipCode}`,
+                            });
+                            setIsRenewModalOpen(true);
+                          }}
+                          className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-[#346CB0] hover:bg-blue-600 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Renew</span>
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setChangePlanForm({
+                              membershipId: activeMembership.id,
+                              newPlanId: plans.find((p) => p.id !== activeMembership.plan?.id)?.id || plans[0]?.id || '',
+                              effectiveDate: new Date().toISOString().slice(0, 10),
+                              adjustmentAmount: 0,
+                              paymentMethod: 'upi',
+                              paymentReference: '',
+                              notes: `Plan changed from ${activeMembership.planNameSnapshot}`,
+                            });
+                            setIsChangePlanModalOpen(true);
+                          }}
+                          className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                          <span>Change Plan</span>
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setFreezeForm({
+                              membershipId: activeMembership.id,
+                              startDate: new Date().toISOString().slice(0, 10),
+                              endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+                              reason: 'Medical recovery / Temporary travel',
+                            });
+                            setIsFreezeModalOpen(true);
+                          }}
+                          className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                        >
+                          <Snowflake className="w-3.5 h-3.5 text-cyan-300" />
+                          <span>Freeze</span>
+                        </button>
+                      </>
+                    ) : null}
+
+                    {/* Master Enrollment Page shortcut */}
                     <button
-                      onClick={() => setIsRenewModalOpen(true)}
-                      className="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-[#346CB0] hover:bg-blue-600 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      onClick={() => navigate(`/memberships/enroll?memberId=${member.id}`)}
+                      className="inline-flex items-center space-x-1.5 px-3.5 py-2.5 rounded-xl border border-white/30 bg-white/10 hover:bg-white/20 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>{activeMembership ? 'Renew Membership' : '+ Create Membership'}</span>
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                      <span>+ Full Enrollment</span>
                     </button>
                   </div>
                 </div>
@@ -990,8 +1284,10 @@ export const MemberDetailPage: React.FC = () => {
               <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200/80 bg-slate-50/60 flex items-center justify-between">
                   <div>
-                    <h3 className="text-sm font-bold text-[#303943]">Membership History</h3>
-                    <span className="text-[11px] text-[#84909D]">All historical and active membership purchases</span>
+                    <h3 className="text-sm font-bold text-[#303943]">Membership History & Records</h3>
+                    <span className="text-[11px] text-[#84909D]">
+                      Immutable snapshot records with freeze logs and applied schemes
+                    </span>
                   </div>
                   <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200">
                     Total: {member.memberships.length}
@@ -1004,10 +1300,9 @@ export const MemberDetailPage: React.FC = () => {
                       <tr className="bg-slate-50/80 text-[#84909D] font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
                         <th className="py-3 px-4 border-r border-slate-200">ID / Code</th>
                         <th className="py-3 px-4 border-r border-slate-200">Plan Name</th>
-                        <th className="py-3 px-4 border-r border-slate-200">Start Date</th>
-                        <th className="py-3 px-4 border-r border-slate-200">End Date</th>
-                        <th className="py-3 px-4 border-r border-slate-200">Price</th>
-                        <th className="py-3 px-4 border-r border-slate-200">Discount</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Validity Period</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Original (₹)</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Scheme / Discount</th>
                         <th className="py-3 px-4 border-r border-slate-200">Final (₹)</th>
                         <th className="py-3 px-4 border-r border-slate-200">Status</th>
                         <th className="py-3 px-4 text-center">Actions</th>
@@ -1016,64 +1311,228 @@ export const MemberDetailPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100 font-medium text-[#303943]">
                       {member.memberships.length === 0 ? (
                         <tr>
-                          <td colSpan={9} className="py-8 text-center text-xs text-[#84909D]">
+                          <td colSpan={8} className="py-8 text-center text-xs text-[#84909D]">
                             No membership records found.
                           </td>
                         </tr>
                       ) : (
                         member.memberships.map((mem) => {
                           const isExpired = mem.status === 'expired' || new Date(mem.endDate) < new Date();
+                          const isFrozen = mem.status === 'frozen';
+                          const hasFreezeHistory = mem.freezePeriods && mem.freezePeriods.length > 0;
+                          const isFreezeExpanded = expandedFreezeMembershipIds.includes(mem.id);
+
                           return (
-                            <tr key={mem.id} className="hover:bg-slate-50/60 transition-colors">
-                              <td className="py-3 px-4 font-mono font-bold text-[#346CB0] border-r border-slate-200/60">
-                                {mem.membershipCode}
-                              </td>
-                              <td className="py-3 px-4 font-bold text-[#303943] border-r border-slate-200/60">
-                                {mem.planNameSnapshot}
-                              </td>
-                              <td className="py-3 px-4 border-r border-slate-200/60">
-                                {new Date(mem.startDate).toLocaleDateString('en-GB')}
-                              </td>
-                              <td className="py-3 px-4 border-r border-slate-200/60">
-                                {new Date(mem.endDate).toLocaleDateString('en-GB')}
-                              </td>
-                              <td className="py-3 px-4 border-r border-slate-200/60">
-                                ₹{Number(mem.planPriceSnapshot).toLocaleString('en-IN')}
-                              </td>
-                              <td className="py-3 px-4 text-rose-600 border-r border-slate-200/60">
-                                {Number(mem.discountAmount) > 0 ? `-₹${Number(mem.discountAmount).toLocaleString('en-IN')}` : '₹0'}
-                              </td>
-                              <td className="py-3 px-4 font-bold border-r border-slate-200/60">
-                                ₹{Number(mem.finalAmount).toLocaleString('en-IN')}
-                              </td>
-                              <td className="py-3 px-4 border-r border-slate-200/60">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    isExpired
-                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}
-                                >
-                                  {isExpired ? 'Expired' : 'Active'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  onClick={() => {
-                                    setRenewForm((prev) => ({
-                                      ...prev,
-                                      planId: mem.plan?.id || plans[0]?.id || '',
-                                      startDate: new Date().toISOString().slice(0, 10),
-                                      finalAmount: Number(mem.finalAmount),
-                                    }));
-                                    setIsRenewModalOpen(true);
-                                  }}
-                                  className="text-xs font-bold text-[#346CB0] hover:underline cursor-pointer"
-                                >
-                                  Renew
-                                </button>
-                              </td>
-                            </tr>
+                            <React.Fragment key={mem.id}>
+                              <tr className="hover:bg-slate-50/60 transition-colors">
+                                <td className="py-3 px-4 font-mono font-bold text-[#346CB0] border-r border-slate-200/60">
+                                  {mem.membershipCode}
+                                </td>
+                                <td className="py-3 px-4 font-bold text-[#303943] border-r border-slate-200/60">
+                                  <div>
+                                    <p>{mem.planNameSnapshot}</p>
+                                    {mem.schemeNameSnapshot && (
+                                      <span className="inline-flex items-center space-x-1 px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 text-[10px] font-bold mt-0.5">
+                                        <Tag className="w-2.5 h-2.5" />
+                                        <span>{mem.schemeCodeSnapshot || mem.schemeNameSnapshot}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 border-r border-slate-200/60">
+                                  <div>
+                                    <p className="font-semibold">
+                                      {new Date(mem.startDate).toLocaleDateString('en-GB')} &ndash;{' '}
+                                      {new Date(mem.endDate).toLocaleDateString('en-GB')}
+                                    </p>
+                                    {mem.freezeDays ? (
+                                      <span className="text-[10px] text-cyan-700 font-bold">
+                                        +{mem.freezeDays}d freeze extension
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                </td>
+                                <td className="py-3 px-4 border-r border-slate-200/60">
+                                  ₹{Number(mem.planPriceSnapshot).toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3 px-4 text-rose-600 border-r border-slate-200/60">
+                                  {Number(mem.discountAmount) > 0 ? (
+                                    <div>
+                                      <p className="font-bold">-₹{Number(mem.discountAmount).toLocaleString('en-IN')}</p>
+                                      {mem.schemeDiscountAmount ? (
+                                        <span className="text-[10px] text-slate-500">
+                                          Scheme: ₹{mem.schemeDiscountAmount}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : (
+                                    '₹0'
+                                  )}
+                                </td>
+                                <td className="py-3 px-4 font-bold border-r border-slate-200/60">
+                                  ₹{Number(mem.finalAmount).toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-3 px-4 border-r border-slate-200/60">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      isFrozen
+                                        ? 'bg-cyan-50 text-cyan-700 border border-cyan-200'
+                                        : mem.status === 'cancelled'
+                                        ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                                        : isExpired
+                                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    }`}
+                                  >
+                                    {isFrozen
+                                      ? 'Frozen'
+                                      : mem.status === 'cancelled'
+                                      ? 'Changed / Superseded'
+                                      : isExpired
+                                      ? 'Expired'
+                                      : 'Active'}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <div className="flex items-center justify-center space-x-2">
+                                    {isFrozen ? (
+                                      <button
+                                        onClick={() => {
+                                          setUnfreezeMembershipId(mem.id);
+                                          setUnfreezeReason('Member resumed workout');
+                                          setIsUnfreezeModalOpen(true);
+                                        }}
+                                        className="text-xs font-bold text-cyan-700 hover:underline cursor-pointer flex items-center space-x-1"
+                                      >
+                                        <Snowflake className="w-3 h-3" />
+                                        <span>Unfreeze</span>
+                                      </button>
+                                    ) : mem.status === 'active' ? (
+                                      <>
+                                        <button
+                                          onClick={() => {
+                                            setRenewForm({
+                                              membershipId: mem.id,
+                                              planId: mem.plan?.id || plans[0]?.id || '',
+                                              renewalPolicy: 'after_expiry',
+                                              startDate: new Date(mem.endDate).toISOString().slice(0, 10),
+                                              discountAmount: 0,
+                                              manualDiscountAmount: 0,
+                                              finalAmount: Number(mem.finalAmount),
+                                              initialPaymentAmount: Number(mem.finalAmount),
+                                              initialPaymentMethod: 'upi',
+                                              paymentReference: '',
+                                              notes: `Renewed from ${mem.membershipCode}`,
+                                            });
+                                            setIsRenewModalOpen(true);
+                                          }}
+                                          className="text-xs font-bold text-[#346CB0] hover:underline cursor-pointer"
+                                        >
+                                          Renew
+                                        </button>
+                                        <span className="text-slate-300">&bull;</span>
+                                        <button
+                                          onClick={() => {
+                                            setFreezeForm({
+                                              membershipId: mem.id,
+                                              startDate: new Date().toISOString().slice(0, 10),
+                                              endDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+                                              reason: 'Medical recovery / Temporary travel',
+                                            });
+                                            setIsFreezeModalOpen(true);
+                                          }}
+                                          className="text-xs font-bold text-slate-600 hover:text-[#346CB0] hover:underline cursor-pointer"
+                                        >
+                                          Freeze
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        onClick={() => {
+                                          setRenewForm({
+                                            membershipId: mem.id,
+                                            planId: mem.plan?.id || plans[0]?.id || '',
+                                            renewalPolicy: 'immediately',
+                                            startDate: new Date().toISOString().slice(0, 10),
+                                            discountAmount: 0,
+                                            manualDiscountAmount: 0,
+                                            finalAmount: Number(mem.finalAmount),
+                                            initialPaymentAmount: Number(mem.finalAmount),
+                                            initialPaymentMethod: 'upi',
+                                            paymentReference: '',
+                                            notes: `Renewed from ${mem.membershipCode}`,
+                                          });
+                                          setIsRenewModalOpen(true);
+                                        }}
+                                        className="text-xs font-bold text-[#346CB0] hover:underline cursor-pointer"
+                                      >
+                                        Re-activate
+                                      </button>
+                                    )}
+
+                                    {hasFreezeHistory && (
+                                      <button
+                                        onClick={() => toggleFreezeHistory(mem.id)}
+                                        title="View Freeze History"
+                                        className="p-1 text-slate-400 hover:text-cyan-700 cursor-pointer ml-1"
+                                      >
+                                        {isFreezeExpanded ? (
+                                          <ChevronUp className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+
+                              {/* Nested Freeze History Accordion */}
+                              {hasFreezeHistory && isFreezeExpanded && (
+                                <tr className="bg-cyan-50/30">
+                                  <td colSpan={8} className="p-3 pl-8 border-b border-cyan-100">
+                                    <div className="space-y-1.5">
+                                      <div className="flex items-center space-x-2 text-[11px] font-bold text-cyan-900">
+                                        <Snowflake className="w-3.5 h-3.5 text-cyan-600" />
+                                        <span>Freeze History for {mem.membershipCode}:</span>
+                                      </div>
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                        {mem.freezePeriods?.map((fp) => (
+                                          <div
+                                            key={fp.id}
+                                            className="p-2 rounded-lg bg-white border border-cyan-200 text-[11px] space-y-0.5"
+                                          >
+                                            <div className="flex items-center justify-between font-bold text-slate-700">
+                                              <span>
+                                                {new Date(fp.startDate).toLocaleDateString()} to{' '}
+                                                {new Date(fp.endDate).toLocaleDateString()}
+                                              </span>
+                                              <span
+                                                className={`px-1.5 py-0.2 rounded text-[9px] uppercase font-bold ${
+                                                  fp.status === 'active'
+                                                    ? 'bg-cyan-100 text-cyan-800'
+                                                    : 'bg-slate-100 text-slate-600'
+                                                }`}
+                                              >
+                                                {fp.status}
+                                              </span>
+                                            </div>
+                                            {fp.reason && (
+                                              <p className="text-[#84909D] italic">{fp.reason}</p>
+                                            )}
+                                            {fp.actualEndDate && (
+                                              <p className="text-[10px] text-emerald-700 font-medium">
+                                                Unfrozen on {new Date(fp.actualEndDate).toLocaleDateString()}
+                                              </p>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
                           );
                         })
                       )}
@@ -1411,16 +1870,16 @@ export const MemberDetailPage: React.FC = () => {
       {/* 1. Modal: Assign / Renew Membership */}
       {isRenewModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-5">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center space-x-2.5">
                 <div className="p-2 bg-blue-50 text-[#346CB0] rounded-xl border border-blue-200/60">
-                  <Dumbbell className="w-5 h-5" />
+                  <RefreshCw className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-[#303943]">Assign / Renew Membership</h3>
+                  <h3 className="text-sm font-bold text-[#303943]">Renew Membership Subscription</h3>
                   <div className="flex items-center space-x-1.5 mt-0.5">
-                    <span className="text-[11px] text-[#84909D]">Assigning to:</span>
+                    <span className="text-[11px] text-[#84909D]">Member:</span>
                     <span className="text-[11px] font-bold text-[#303943]">{member.fullName}</span>
                     <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#EBF3FB] text-[#346CB0] border border-blue-200">
                       {member.memberCode}
@@ -1436,13 +1895,362 @@ export const MemberDetailPage: React.FC = () => {
               </button>
             </div>
 
+            {actionError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
             <form onSubmit={handleCreateMembershipSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-[#303943] mb-1">Select Membership Plan</label>
                 <select
                   value={renewForm.planId}
                   onChange={(e) => handlePlanChange(e.target.value)}
-                  className="w-full text-xs font-medium px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#346CB0]/20 focus:border-[#346CB0]"
+                  className="w-full text-xs font-semibold px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  required
+                >
+                  {plans.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.durationValue} {p.durationUnit}) - ₹{Number(p.price).toLocaleString('en-IN')}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Renewal Policy Toggle */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-[#303943]">
+                  Renewal Start Policy
+                </span>
+                <div className="flex items-center space-x-4 text-xs font-semibold">
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="renewPolicy"
+                      value="after_expiry"
+                      checked={renewForm.renewalPolicy === 'after_expiry'}
+                      onChange={() => setRenewForm({ ...renewForm, renewalPolicy: 'after_expiry' })}
+                      className="text-[#346CB0]"
+                    />
+                    <span>After Current Expiry</span>
+                  </label>
+                  <label className="flex items-center space-x-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="renewPolicy"
+                      value="immediately"
+                      checked={renewForm.renewalPolicy === 'immediately'}
+                      onChange={() =>
+                        setRenewForm({
+                          ...renewForm,
+                          renewalPolicy: 'immediately',
+                          startDate: new Date().toISOString().slice(0, 10),
+                        })
+                      }
+                      className="text-[#346CB0]"
+                    />
+                    <span>Immediately (Today)</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Start Date</label>
+                  <input
+                    type="date"
+                    value={renewForm.startDate}
+                    onChange={(e) => setRenewForm({ ...renewForm, startDate: e.target.value })}
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Discount Concession (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={renewForm.manualDiscountAmount}
+                    onChange={(e) => handleDiscountChange(Number(e.target.value))}
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  />
+                </div>
+              </div>
+
+              {/* Price Snapshot */}
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 flex items-center justify-between text-xs">
+                <span className="font-bold text-blue-900">Final Agreed Amount</span>
+                <span className="text-base font-extrabold text-[#346CB0]">
+                  ₹{renewForm.finalAmount.toLocaleString('en-IN')}
+                </span>
+              </div>
+
+              {/* Payment Details */}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Payment Received Now (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max={renewForm.finalAmount}
+                    value={renewForm.initialPaymentAmount}
+                    onChange={(e) =>
+                      setRenewForm({ ...renewForm, initialPaymentAmount: Number(e.target.value) })
+                    }
+                    className="w-full text-xs font-bold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Payment Method</label>
+                  <select
+                    value={renewForm.initialPaymentMethod}
+                    onChange={(e: any) =>
+                      setRenewForm({ ...renewForm, initialPaymentMethod: e.target.value })
+                    }
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  >
+                    <option value="upi">UPI / QR</option>
+                    <option value="cash">Cash</option>
+                    <option value="card">Card</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#303943] mb-1">
+                  Transaction Reference (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. UPI Ref / Cheque No"
+                  value={renewForm.paymentReference}
+                  onChange={(e) => setRenewForm({ ...renewForm, paymentReference: e.target.value })}
+                  className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsRenewModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#84909D] hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-[#346CB0] hover:bg-[#2b5992] text-white text-xs font-bold shadow-glass transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Processing Renewal...' : 'Confirm Renewal & Record Payment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 1b. Modal: Freeze Membership */}
+      {isFreezeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-2">
+                <div className="p-2 bg-cyan-50 text-cyan-700 rounded-xl">
+                  <Snowflake className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#303943]">Freeze Membership</h3>
+                  <p className="text-[11px] text-[#84909D]">Pause active subscription with validity extension</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsFreezeModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {actionError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleFreezeSubmit} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Freeze Start Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={freezeForm.startDate}
+                    onChange={(e) => setFreezeForm({ ...freezeForm, startDate: e.target.value })}
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Expected Resume Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={freezeForm.endDate}
+                    onChange={(e) => setFreezeForm({ ...freezeForm, endDate: e.target.value })}
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#303943] mb-1">Reason for Freeze</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Medical recovery, official travel, vacation"
+                  value={freezeForm.reason}
+                  onChange={(e) => setFreezeForm({ ...freezeForm, reason: e.target.value })}
+                  className="w-full text-xs font-medium px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                />
+              </div>
+
+              <div className="p-3 bg-cyan-50/60 border border-cyan-200/60 rounded-xl text-[11px] text-cyan-900 flex items-start space-x-2">
+                <ShieldCheck className="w-4 h-4 text-cyan-700 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Freeze Policy:</strong> The member cannot check in while frozen. When unfrozen,
+                  the subscription's expiry date will automatically be extended by the elapsed frozen days.
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsFreezeModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#84909D] hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold shadow-glass transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Freezing...' : 'Confirm Freeze'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 1c. Modal: Unfreeze Membership */}
+      {isUnfreezeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-2">
+                <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
+                  <CheckCircle2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#303943]">Unfreeze Membership</h3>
+                  <p className="text-[11px] text-[#84909D]">Restore access & extend membership validity</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsUnfreezeModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {actionError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleUnfreezeSubmit} className="space-y-4">
+              <p className="text-xs text-[#303943]">
+                Are you sure you want to unfreeze this membership today? The end date will automatically be extended by the number of frozen days.
+              </p>
+
+              <div>
+                <label className="block text-xs font-bold text-[#303943] mb-1">Unfreeze Note (Optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Member resumed workout sessions"
+                  value={unfreezeReason}
+                  onChange={(e) => setUnfreezeReason(e.target.value)}
+                  className="w-full text-xs font-medium px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                />
+              </div>
+
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsUnfreezeModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#84909D] hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-glass transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Unfreezing...' : 'Confirm Unfreeze'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 1d. Modal: Change / Upgrade Plan */}
+      {isChangePlanModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-2">
+                <div className="p-2 bg-purple-50 text-purple-700 rounded-xl">
+                  <Sliders className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[#303943]">Change / Upgrade Plan</h3>
+                  <p className="text-[11px] text-[#84909D]">
+                    Preserves historical records & transitions to new plan
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsChangePlanModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {actionError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center space-x-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleChangePlanSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#303943] mb-1">Select New Plan</label>
+                <select
+                  value={changePlanForm.newPlanId}
+                  onChange={(e) => setChangePlanForm({ ...changePlanForm, newPlanId: e.target.value })}
+                  className="w-full text-xs font-semibold px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
                   required
                 >
                   {plans.map((p) => (
@@ -1455,38 +2263,68 @@ export const MemberDetailPage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#303943] mb-1">Start Date</label>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Effective Date</label>
                   <input
                     type="date"
-                    value={renewForm.startDate}
-                    onChange={(e) => setRenewForm({ ...renewForm, startDate: e.target.value })}
-                    className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#346CB0]/20 focus:border-[#346CB0]"
                     required
+                    value={changePlanForm.effectiveDate}
+                    onChange={(e) =>
+                      setChangePlanForm({ ...changePlanForm, effectiveDate: e.target.value })
+                    }
+                    className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-[#303943] mb-1">Discount (₹)</label>
+                  <label className="block text-xs font-bold text-[#303943] mb-1">Adjustment Paid (₹)</label>
                   <input
                     type="number"
                     min="0"
-                    value={renewForm.discountAmount}
-                    onChange={(e) => handleDiscountChange(Number(e.target.value))}
-                    className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#346CB0]/20 focus:border-[#346CB0]"
+                    placeholder="0"
+                    value={changePlanForm.adjustmentAmount}
+                    onChange={(e) =>
+                      setChangePlanForm({ ...changePlanForm, adjustmentAmount: Number(e.target.value) })
+                    }
+                    className="w-full text-xs font-bold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
                   />
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200/80 flex items-center justify-between">
-                <span className="text-xs font-bold text-blue-900">Final Agreed Amount</span>
-                <span className="text-base font-extrabold text-[#346CB0]">
-                  ₹{renewForm.finalAmount.toLocaleString('en-IN')}
-                </span>
-              </div>
+              {changePlanForm.adjustmentAmount > 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-[#303943] mb-1">Payment Method</label>
+                    <select
+                      value={changePlanForm.paymentMethod}
+                      onChange={(e: any) =>
+                        setChangePlanForm({ ...changePlanForm, paymentMethod: e.target.value })
+                      }
+                      className="w-full text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                    >
+                      <option value="upi">UPI</option>
+                      <option value="cash">Cash</option>
+                      <option value="card">Card</option>
+                      <option value="bank_transfer">Bank Transfer</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#303943] mb-1">Txn Reference</label>
+                    <input
+                      type="text"
+                      placeholder="Optional"
+                      value={changePlanForm.paymentReference}
+                      onChange={(e) =>
+                        setChangePlanForm({ ...changePlanForm, paymentReference: e.target.value })
+                      }
+                      className="w-full text-xs font-medium px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#346CB0]"
+                    />
+                  </div>
+                </div>
+              )}
 
-              <div className="flex items-center justify-end space-x-2 pt-2">
+              <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsRenewModalOpen(false)}
+                  onClick={() => setIsChangePlanModalOpen(false)}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-[#84909D] hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel
@@ -1494,9 +2332,9 @@ export const MemberDetailPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="px-5 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold shadow-glass transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Assigning...' : 'Confirm Subscription'}
+                  {isSubmitting ? 'Updating Plan...' : 'Apply Plan Change'}
                 </button>
               </div>
             </form>

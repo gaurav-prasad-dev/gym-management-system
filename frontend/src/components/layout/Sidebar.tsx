@@ -1,6 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Dumbbell, LogOut, X, Users, CreditCard } from 'lucide-react';
+import { LayoutDashboard, Dumbbell, LogOut, X, Users, CreditCard, Tag, RotateCcw } from 'lucide-react';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -18,9 +18,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   userRole = 'Owner',
 }) => {
   const location = useLocation();
-  const isMembersActive = location.pathname.startsWith('/members') && !location.pathname.startsWith('/memberships');
-  const isMembershipsActive = location.pathname.startsWith('/memberships');
   const isDashboardActive = location.pathname === '/' || location.pathname === '/dashboard';
+  const isMembersActive = location.pathname.startsWith('/members') && !location.pathname.startsWith('/memberships');
+  const isPlansActive =
+    (location.pathname === '/memberships' ||
+      location.pathname.startsWith('/memberships/plans') ||
+      location.pathname === '/memberships/new' ||
+      location.pathname === '/memberships/master' ||
+      location.pathname === '/memberships/enroll') &&
+    !location.pathname.startsWith('/memberships/schemes') &&
+    !location.pathname.startsWith('/memberships/renewals');
+  const isSchemesActive = location.pathname.startsWith('/memberships/schemes');
+  const isRenewalsActive = location.pathname.startsWith('/memberships/renewals');
 
   return (
     <>
@@ -59,50 +68,85 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Clean, Simple Navigation (Only Active Modules) */}
-        <nav className="flex-1 overflow-y-auto px-4 py-6 space-y-2">
-          <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#AAB4BE]">
-            MENU
-          </span>
-          <div className="mt-2 space-y-1">
-            <NavLink
-              to="/dashboard"
-              onClick={onClose}
-              className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
-                isDashboardActive
-                  ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
-                  : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
-              }`}
-            >
-              <LayoutDashboard className="w-4 h-4 text-[#346CB0]" />
-              <span>Dashboard</span>
-            </NavLink>
+        {/* Clean, Simple Navigation (Under Membership Management) */}
+        <nav className="flex-1 overflow-y-auto px-4 py-6 space-y-4">
+          <div>
+            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#AAB4BE]">
+              MAIN
+            </span>
+            <div className="mt-2 space-y-1">
+              <NavLink
+                to="/dashboard"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isDashboardActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <LayoutDashboard className="w-4 h-4 text-[#346CB0]" />
+                <span>Dashboard</span>
+              </NavLink>
+            </div>
+          </div>
 
-            <NavLink
-              to="/members"
-              onClick={onClose}
-              className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
-                isMembersActive
-                  ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
-                  : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
-              }`}
-            >
-              <Users className="w-4 h-4 text-[#346CB0]" />
-              <span>Members</span>
-            </NavLink>
+          <div>
+            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#AAB4BE]">
+              MEMBERSHIP MANAGEMENT
+            </span>
+            <div className="mt-2 space-y-1">
+              <NavLink
+                to="/members"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isMembersActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Users className="w-4 h-4 text-[#346CB0]" />
+                <span>Members</span>
+              </NavLink>
 
-            <NavLink
-              to="/memberships"
-              onClick={onClose}
-              className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
-                isMembershipsActive
-                  ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
-                  : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
-              }`}
-            >
-              <CreditCard className="w-4 h-4 text-[#346CB0]" />
-              <span>Memberships</span>
-            </NavLink>
+              <NavLink
+                to="/memberships"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isPlansActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <CreditCard className="w-4 h-4 text-[#346CB0]" />
+                <span>Membership Plans</span>
+              </NavLink>
+
+              <NavLink
+                to="/memberships/schemes"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isSchemesActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Tag className="w-4 h-4 text-[#346CB0]" />
+                <span>Schemes & Offers</span>
+              </NavLink>
+
+              <NavLink
+                to="/memberships/renewals"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isRenewalsActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <RotateCcw className="w-4 h-4 text-[#346CB0]" />
+                <span>Renewals</span>
+              </NavLink>
+            </div>
           </div>
         </nav>
 
