@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { membersService } from './members.service';
+import { paymentsService } from '../payments/payments.service';
 import { sendSuccess, sendCreated, sendPaginated } from '../../utils/response';
 import { prisma } from '../../config/database';
 
@@ -179,6 +180,17 @@ export class MembersController {
         ipAddress
       );
       sendCreated(res, 'Payment recorded successfully', payment);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getBillingHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const history = await paymentsService.getMemberBillingHistory(gymId, memberId);
+      sendSuccess(res, 'Member billing history retrieved successfully', history);
     } catch (error) {
       next(error);
     }

@@ -51,6 +51,19 @@ router.post(
   (req, res, next) => membersController.createMembership(req, res, next)
 );
 
+// Member Payments & Invoices History
+router.get(
+  '/:id/payments',
+  validateRequest({ params: memberIdParamSchema }),
+  (req, res, next) => membersController.getBillingHistory(req, res, next)
+);
+
+router.get(
+  '/:id/invoices',
+  validateRequest({ params: memberIdParamSchema }),
+  (req, res, next) => membersController.getBillingHistory(req, res, next)
+);
+
 // Record Payment
 router.post(
   '/:id/payments',

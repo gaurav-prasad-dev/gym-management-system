@@ -13,6 +13,8 @@ import { rolesRouter, permissionsRouter } from './modules/roles/roles.routes';
 import { staffRoutes } from './modules/staff/staff.routes';
 import { membersRoutes } from './modules/members/members.routes';
 import { membershipsRoutes } from './modules/memberships/memberships.routes';
+import { paymentsRoutes } from './modules/payments/payments.routes';
+import { invoicesRoutes } from './modules/invoices/invoices.routes';
 
 export const app = express();
 
@@ -62,6 +64,10 @@ app.use('/api/v1/members', membersRoutes);
 
 // Membership Plans & Subscriptions Routes
 app.use('/api/v1/memberships', membershipsRoutes);
+
+// Payment & Billing Management Routes
+app.use('/api/v1/payments', paymentsRoutes);
+app.use('/api/v1/invoices', invoicesRoutes);
 
 // 404 Handler
 app.use(notFound);

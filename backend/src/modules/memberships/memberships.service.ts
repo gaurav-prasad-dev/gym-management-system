@@ -1,6 +1,9 @@
 import { prisma } from '../../config/database';
 import { AppError } from '../../utils/AppError';
 import { auditService } from '../audit/audit.service';
+import { invoicesService } from '../invoices/invoices.service';
+import { paymentsService } from '../payments/payments.service';
+import { toCents, fromCents } from '../../utils/money';
 import {
   CreatePlanInput,
   UpdatePlanInput,
@@ -36,7 +39,7 @@ export class MembershipsService {
     const nextWeek = new Date();
     nextWeek.setDate(now.getDate() + 7);
 
-    const [totalPlans, activeSubscriptions, expiringSoon, revenueAggregate] = await Promise.all([
+    const [totalPlans, activeSubscriptions, expiringSoon, revenueAggregate, refundAggregate] = await Promise.all([
       prisma.membershipPlan.count({
         where: { gymId, status: 'active' },
       }),
@@ -63,13 +66,25 @@ export class MembershipsService {
           amount: true,
         },
       }),
+      prisma.refund.aggregate({
+        where: {
+          gymId,
+          refundStatus: 'COMPLETED',
+        },
+        _sum: {
+          amount: true,
+        },
+      }),
     ]);
+
+    const netRevenueCents =
+      toCents(revenueAggregate._sum.amount || 0) - toCents(refundAggregate._sum.amount || 0);
 
     return {
       totalPlans,
       activeSubscriptions,
       expiringSoon,
-      totalRevenue: Number(revenueAggregate._sum.amount || 0),
+      totalRevenue: fromCents(netRevenueCents),
     };
   }
 
@@ -352,6 +367,17 @@ export class MembershipsService {
               status: true,
             },
           },
+          invoices: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              status: true,
+              totalAmount: true,
+              paidAmount: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+          },
         },
         orderBy,
         skip,
@@ -359,17 +385,23 @@ export class MembershipsService {
       }),
     ]);
 
-    // Enhance with payment totals
+    // Enhance with payment & invoice totals
     const enhancedItems = items.map((item) => {
-      const paid = item.payments
-        .filter((p) => p.status === 'successful')
-        .reduce((sum, p) => sum + Number(p.amount), 0);
-      const finalAmt = Number(item.finalAmount);
+      const latestInvoice = item.invoices[0] || null;
+      const paid = latestInvoice
+        ? Number(latestInvoice.paidAmount)
+        : item.payments
+            .filter((p) => p.status === 'successful')
+            .reduce((sum, p) => sum + Number(p.amount), 0);
+      const finalAmt = latestInvoice ? Number(latestInvoice.totalAmount) : Number(item.finalAmount);
       const isExpired = item.status === 'expired' || new Date(item.endDate) < new Date();
       return {
         ...item,
+        invoiceId: latestInvoice?.id || null,
+        invoiceNumber: latestInvoice?.invoiceNumber || null,
+        invoiceStatus: latestInvoice?.status || null,
         totalPaid: paid,
-        pendingAmount: Math.max(0, finalAmt - paid),
+        pendingAmount: Math.max(0, fromCents(toCents(finalAmt) - toCents(paid))),
         isExpired,
       };
     });
@@ -427,6 +459,23 @@ export class MembershipsService {
     const membershipCode = await this.generateNextMembershipCode(gymId);
 
     const result = await prisma.$transaction(async (tx) => {
+      if (data.idempotencyKey) {
+        const existingInv = await tx.invoice.findFirst({
+          where: { gymId, idempotencyKey: data.idempotencyKey },
+          include: {
+            membership: true,
+            allocations: { include: { payment: true } },
+          },
+        });
+        if (existingInv?.membership) {
+          return {
+            membership: existingInv.membership,
+            invoice: existingInv,
+            payment: existingInv.allocations[0]?.payment || null,
+          };
+        }
+      }
+
       const membership = await tx.memberMembership.create({
         data: {
           gymId,
@@ -444,24 +493,50 @@ export class MembershipsService {
         },
       });
 
+      const invResult = await invoicesService.createInvoice(
+        gymId,
+        actorUserId,
+        {
+          memberId: member.id,
+          membershipId: membership.id,
+          issueDate: startDate.toISOString().slice(0, 10),
+          dueDate: startDate.toISOString().slice(0, 10),
+          notes: data.notes || `Invoice for ${plan.name} (${membership.membershipCode})`,
+          idempotencyKey: data.idempotencyKey || null,
+          items: [
+            {
+              planId: plan.id,
+              description: `${plan.name} (${membership.membershipCode})`,
+              quantity: 1,
+              unitPrice: Number(plan.price),
+              discountAmount: Math.max(0, Number(plan.price) - finalAmount),
+            },
+          ],
+        },
+        ipAddress,
+        tx
+      );
+
       let payment = null;
       if (data.initialPaymentAmount && data.initialPaymentAmount > 0) {
-        const receiptNumber = await this.generateNextReceiptNumber(gymId);
-        payment = await tx.payment.create({
-          data: {
+        const paidAmt = Math.min(finalAmount, Number(data.initialPaymentAmount));
+        if (paidAmt > 0) {
+          const collected = await paymentsService.collectPayment(
             gymId,
-            memberId: member.id,
-            membershipId: membership.id,
-            receiptNumber,
-            amount: data.initialPaymentAmount,
-            paymentMethod: data.initialPaymentMethod || 'cash',
-            transactionReference: data.paymentReference || null,
-            status: 'successful',
-            receivedAt: new Date(),
-            recordedById: actorUserId || null,
-            notes: data.notes || 'Initial payment at membership creation',
-          },
-        });
+            actorUserId,
+            {
+              memberId: member.id,
+              invoiceId: invResult.invoice.id,
+              amount: paidAmt,
+              paymentMethod: data.initialPaymentMethod || 'cash',
+              transactionReference: data.paymentReference || null,
+              notes: data.notes || 'Initial payment at membership creation',
+            },
+            ipAddress,
+            tx
+          );
+          payment = collected.primaryPayment;
+        }
       }
 
       await auditService.log(
@@ -474,6 +549,7 @@ export class MembershipsService {
           newValues: {
             memberCode: member.memberCode,
             membershipCode: membership.membershipCode,
+            invoiceNumber: invResult.invoice.invoiceNumber,
             planName: plan.name,
             originalPrice: plan.price,
             discountAmount,
@@ -487,7 +563,7 @@ export class MembershipsService {
         tx
       );
 
-      return { membership, payment };
+      return { membership, invoice: invResult.invoice, payment };
     });
 
     return result;
@@ -727,6 +803,24 @@ export class MembershipsService {
     ipAddress?: string
   ) {
     return await prisma.$transaction(async (tx) => {
+      if (data.idempotencyKey) {
+        const existingInv = await tx.invoice.findFirst({
+          where: { gymId, idempotencyKey: data.idempotencyKey },
+          include: {
+            membership: { include: { plan: true } },
+            allocations: { include: { payment: true } },
+          },
+        });
+        if (existingInv?.membership) {
+          return {
+            plan: existingInv.membership.plan,
+            membership: existingInv.membership,
+            invoice: existingInv,
+            payment: existingInv.allocations[0]?.payment || null,
+          };
+        }
+      }
+
       let resolvedPlan: any = null;
 
       // 1. Resolve or create the membership plan
@@ -798,6 +892,7 @@ export class MembershipsService {
 
       // 2. Member assignment & enrollment
       let membership: any = null;
+      let invoice: any = null;
       let payment: any = null;
 
       if (data.assignToMember && data.memberId) {
@@ -935,25 +1030,54 @@ export class MembershipsService {
           },
         });
 
-        // 5. Payment Record (only when money is actually received)
+        // 5. Invoice & Payment Record (inside the same transaction)
+        const invResult = await invoicesService.createInvoice(
+          gymId,
+          actorUserId,
+          {
+            memberId: member.id,
+            membershipId: membership.id,
+            issueDate: startDate.toISOString().slice(0, 10),
+            dueDate: startDate.toISOString().slice(0, 10),
+            schemeId: scheme ? scheme.id : null,
+            schemeNameSnapshot: scheme ? scheme.name : null,
+            schemeCodeSnapshot: scheme ? scheme.code : null,
+            notes: data.notes?.trim() || `Enrollment invoice for ${resolvedPlan.name}`,
+            idempotencyKey: data.idempotencyKey || null,
+            items: [
+              {
+                planId: resolvedPlan.id,
+                description: `${resolvedPlan.name} (${membership.membershipCode})`,
+                quantity: 1,
+                unitPrice: originalPrice,
+                discountAmount: Math.min(originalPrice, totalDiscount),
+              },
+            ],
+          },
+          ipAddress,
+          tx
+        );
+        invoice = invResult.invoice;
+
         if (data.initialPaymentAmount && data.initialPaymentAmount > 0) {
           const paidAmt = Math.min(finalAmount, Number(data.initialPaymentAmount));
-          const receiptNumber = await this.generateNextReceiptNumber(gymId);
-          payment = await tx.payment.create({
-            data: {
+          if (paidAmt > 0) {
+            const collected = await paymentsService.collectPayment(
               gymId,
-              memberId: member.id,
-              membershipId: membership.id,
-              receiptNumber,
-              amount: paidAmt,
-              paymentMethod: data.initialPaymentMethod || 'cash',
-              transactionReference: data.paymentReference?.trim() || null,
-              notes: data.notes?.trim() || 'Initial payment at membership enrollment',
-              status: 'successful',
-              receivedAt: new Date(),
-              recordedById: actorUserId || null,
-            },
-          });
+              actorUserId,
+              {
+                memberId: member.id,
+                invoiceId: invoice.id,
+                amount: paidAmt,
+                paymentMethod: data.initialPaymentMethod || 'cash',
+                transactionReference: data.paymentReference?.trim() || null,
+                notes: data.notes?.trim() || 'Initial payment at membership enrollment',
+              },
+              ipAddress,
+              tx
+            );
+            payment = collected.primaryPayment;
+          }
         }
 
         await auditService.log(
@@ -966,6 +1090,7 @@ export class MembershipsService {
             newValues: {
               memberId: member.id,
               memberCode: member.memberCode,
+              invoiceNumber: invoice.invoiceNumber,
               planName: resolvedPlan.name,
               finalAmount,
               schemeDiscountAmount,
@@ -981,6 +1106,7 @@ export class MembershipsService {
       return {
         plan: resolvedPlan,
         membership,
+        invoice,
         payment,
       };
     });
@@ -1210,6 +1336,24 @@ export class MembershipsService {
     const membershipCode = await this.generateNextMembershipCode(gymId);
 
     const result = await prisma.$transaction(async (tx) => {
+      if (data.idempotencyKey) {
+        const existingInv = await tx.invoice.findFirst({
+          where: { gymId, idempotencyKey: data.idempotencyKey },
+          include: {
+            membership: true,
+            allocations: { include: { payment: true } },
+          },
+        });
+        if (existingInv?.membership) {
+          return {
+            membership: existingInv.membership,
+            invoice: existingInv,
+            payment: existingInv.allocations[0]?.payment || null,
+            isDuplicate: true,
+          };
+        }
+      }
+
       const renewed = await tx.memberMembership.create({
         data: {
           gymId,
@@ -1242,24 +1386,53 @@ export class MembershipsService {
         });
       }
 
+      const invResult = await invoicesService.createInvoice(
+        gymId,
+        actorUserId,
+        {
+          memberId: previous.memberId,
+          membershipId: renewed.id,
+          issueDate: new Date().toISOString().slice(0, 10),
+          dueDate: startDate.toISOString().slice(0, 10),
+          schemeId: scheme ? scheme.id : null,
+          schemeNameSnapshot: scheme ? scheme.name : null,
+          schemeCodeSnapshot: scheme ? scheme.code : null,
+          notes: data.notes?.trim() || `Renewal invoice for ${renewed.membershipCode}`,
+          idempotencyKey: data.idempotencyKey || null,
+          items: [
+            {
+              planId: plan.id,
+              description: `Renewal: ${plan.name} (${renewed.membershipCode})`,
+              quantity: 1,
+              unitPrice: originalPrice,
+              discountAmount: Math.min(originalPrice, totalDiscount),
+            },
+          ],
+        },
+        ipAddress,
+        tx
+      );
+
       let payment = null;
       if (data.initialPaymentAmount && data.initialPaymentAmount > 0) {
-        const receiptNumber = await this.generateNextReceiptNumber(gymId);
-        payment = await tx.payment.create({
-          data: {
+        const paidAmt = Math.min(finalAmount, Number(data.initialPaymentAmount));
+        if (paidAmt > 0) {
+          const collected = await paymentsService.collectPayment(
             gymId,
-            memberId: previous.memberId,
-            membershipId: renewed.id,
-            receiptNumber,
-            amount: data.initialPaymentAmount,
-            paymentMethod: data.initialPaymentMethod || 'cash',
-            transactionReference: data.paymentReference?.trim() || null,
-            notes: data.notes?.trim() || `Payment for renewal ${renewed.membershipCode}`,
-            status: 'successful',
-            receivedAt: new Date(),
-            recordedById: actorUserId || null,
-          },
-        });
+            actorUserId,
+            {
+              memberId: previous.memberId,
+              invoiceId: invResult.invoice.id,
+              amount: paidAmt,
+              paymentMethod: data.initialPaymentMethod || 'cash',
+              transactionReference: data.paymentReference?.trim() || null,
+              notes: data.notes?.trim() || `Payment for renewal ${renewed.membershipCode}`,
+            },
+            ipAddress,
+            tx
+          );
+          payment = collected.primaryPayment;
+        }
       }
 
       await auditService.log(
@@ -1272,6 +1445,7 @@ export class MembershipsService {
           newValues: {
             memberId: previous.memberId,
             previousMembershipId: previous.id,
+            invoiceNumber: invResult.invoice.invoiceNumber,
             finalAmount,
             startDate,
             endDate,
@@ -1281,7 +1455,7 @@ export class MembershipsService {
         tx
       );
 
-      return { membership: renewed, payment };
+      return { membership: renewed, invoice: invResult.invoice, payment, isDuplicate: false };
     });
 
     return result;
@@ -1353,24 +1527,50 @@ export class MembershipsService {
         },
       });
 
+      const invResult = await invoicesService.createInvoice(
+        gymId,
+        actorUserId,
+        {
+          memberId: current.memberId,
+          membershipId: newMembership.id,
+          issueDate: effectiveDate.toISOString().slice(0, 10),
+          dueDate: effectiveDate.toISOString().slice(0, 10),
+          notes: data.notes?.trim() || `Plan change invoice: ${newPlan.name}`,
+          idempotencyKey: data.idempotencyKey || null,
+          items: [
+            {
+              planId: newPlan.id,
+              description: `Plan Change: ${newPlan.name} (${newMembership.membershipCode})`,
+              quantity: 1,
+              unitPrice: Number(newPlan.price),
+              discountAmount: 0,
+            },
+          ],
+        },
+        ipAddress,
+        tx
+      );
+
       let payment = null;
       if (data.adjustmentAmount && data.adjustmentAmount > 0) {
-        const receiptNumber = await this.generateNextReceiptNumber(gymId);
-        payment = await tx.payment.create({
-          data: {
+        const paidAmt = Math.min(Number(newPlan.price), Number(data.adjustmentAmount));
+        if (paidAmt > 0) {
+          const collected = await paymentsService.collectPayment(
             gymId,
-            memberId: current.memberId,
-            membershipId: newMembership.id,
-            receiptNumber,
-            amount: data.adjustmentAmount,
-            paymentMethod: data.paymentMethod || 'cash',
-            transactionReference: data.paymentReference?.trim() || null,
-            notes: `Adjustment payment for plan change to ${newPlan.name}`,
-            status: 'successful',
-            receivedAt: new Date(),
-            recordedById: actorUserId || null,
-          },
-        });
+            actorUserId,
+            {
+              memberId: current.memberId,
+              invoiceId: invResult.invoice.id,
+              amount: paidAmt,
+              paymentMethod: data.paymentMethod || 'cash',
+              transactionReference: data.paymentReference?.trim() || null,
+              notes: `Adjustment payment for plan change to ${newPlan.name}`,
+            },
+            ipAddress,
+            tx
+          );
+          payment = collected.primaryPayment;
+        }
       }
 
       await auditService.log(
@@ -1381,13 +1581,17 @@ export class MembershipsService {
           entityType: 'member_membership',
           entityId: newMembership.id,
           oldValues: { membershipId: current.id, planName: current.planNameSnapshot },
-          newValues: { newPlanName: newPlan.name, adjustmentPaid: data.adjustmentAmount || 0 },
+          newValues: {
+            newPlanName: newPlan.name,
+            invoiceNumber: invResult.invoice.invoiceNumber,
+            adjustmentPaid: data.adjustmentAmount || 0,
+          },
           ipAddress,
         },
         tx
       );
 
-      return { membership: newMembership, payment };
+      return { membership: newMembership, invoice: invResult.invoice, payment };
     });
 
     return result;

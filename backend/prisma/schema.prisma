@@ -35,6 +35,11 @@ model Gym {
   schemes           MembershipScheme[]
   freezePeriods     MembershipFreezePeriod[]
   payments Payment[]
+  invoices Invoice[]
+  paymentAllocations PaymentAllocation[]
+  refunds Refund[]
+  documentSequences DocumentSequence[]
+  billingNotifications BillingNotification[]
   attendance Attendance[]
 
   @@map("gyms")
@@ -77,6 +82,8 @@ model User {
   createdSchemes       MembershipScheme[]       @relation("CreatedSchemes")
   createdFreezePeriods MembershipFreezePeriod[] @relation("CreatedFreezePeriods")
   recordedPayments Payment[] @relation("RecordedPayments")
+  createdInvoices  Invoice[] @relation("CreatedInvoices")
+  processedRefunds Refund[]  @relation("ProcessedRefunds")
   markedAttendance Attendance[] @relation("MarkedAttendance")
 
   @@unique([gymId, email])
@@ -234,6 +241,7 @@ model Member {
   createdBy   User?              @relation(fields: [createdById], references: [id], onDelete: SetNull)
   memberships MemberMembership[]
   payments    Payment[]
+  invoices    Invoice[]
   attendance  Attendance[]
 
   @@unique([gymId, memberCode])
@@ -297,36 +305,219 @@ model MemberMembership {
   assignedBy    User?                    @relation("AssignedMemberships", fields: [assignedById], references: [id], onDelete: SetNull)
   freezePeriods MembershipFreezePeriod[]
   payments      Payment[]
+  invoices      Invoice[]
 
   @@index([gymId, memberId])
   @@index([gymId, status])
   @@map("member_memberships")
 }
 
-// 13. Payments
+// 13. Payments & Billing Enums
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+  VOID
+}
+
+enum RefundMethod {
+  CASH
+  UPI
+  CARD
+  BANK_TRANSFER
+  ORIGINAL_METHOD
+}
+
+enum RefundStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+// 13a. Invoices
+model Invoice {
+  id                 String        @id @default(uuid()) @db.Uuid
+  gymId              String        @map("gym_id") @db.Uuid
+  memberId           String        @map("member_id") @db.Uuid
+  membershipId       String?       @map("membership_id") @db.Uuid
+  invoiceNumber      String        @map("invoice_number") @db.VarChar(50)
+  subtotal           Decimal       @db.Decimal(12, 2)
+  discountAmount     Decimal       @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  taxRate            Decimal       @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount          Decimal       @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount        Decimal       @map("total_amount") @db.Decimal(12, 2)
+  paidAmount         Decimal       @default(0) @map("paid_amount") @db.Decimal(12, 2)
+  status             InvoiceStatus @default(ISSUED)
+  issueDate          DateTime      @default(now()) @map("issue_date") @db.Date
+  dueDate            DateTime      @default(now()) @map("due_date") @db.Date
+  schemeId           String?       @map("scheme_id") @db.Uuid
+  schemeNameSnapshot String?       @map("scheme_name_snapshot") @db.VarChar(150)
+  schemeCodeSnapshot String?       @map("scheme_code_snapshot") @db.VarChar(50)
+  notes              String?       @db.Text
+  idempotencyKey     String?       @map("idempotency_key") @db.VarChar(150)
+  createdById        String?       @map("created_by_id") @db.Uuid
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz()
+
+  gym         Gym                 @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member      Member              @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  membership  MemberMembership?   @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  createdBy   User?               @relation("CreatedInvoices", fields: [createdById], references: [id], onDelete: SetNull)
+  items       InvoiceItem[]
+  allocations PaymentAllocation[]
+
+  @@unique([gymId, invoiceNumber])
+  @@unique([gymId, idempotencyKey])
+  @@index([gymId, memberId])
+  @@index([gymId, status])
+  @@index([gymId, dueDate])
+  @@index([gymId, issueDate])
+  @@index([membershipId])
+  @@map("invoices")
+}
+
+// 13b. Invoice Line Items
+model InvoiceItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  invoiceId      String   @map("invoice_id") @db.Uuid
+  planId         String?  @map("plan_id") @db.Uuid
+  description    String   @db.VarChar(255)
+  quantity       Int      @default(1)
+  unitPrice      Decimal  @map("unit_price") @db.Decimal(12, 2)
+  discountAmount Decimal  @default(0) @map("discount_amount") @db.Decimal(12, 2)
+  taxAmount      Decimal  @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount    Decimal  @map("total_amount") @db.Decimal(12, 2)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+// 13c. Payments
 model Payment {
   id                   String            @id @default(uuid()) @db.Uuid
   gymId                String            @map("gym_id") @db.Uuid
   memberId             String            @map("member_id") @db.Uuid
   membershipId         String?           @map("membership_id") @db.Uuid
   receiptNumber        String            @unique @map("receipt_number") @db.VarChar(50)
+  transactionNumber    String?           @map("transaction_number") @db.VarChar(50)
+  collectionBatchId    String?           @map("collection_batch_id") @db.Uuid
   amount               Decimal           @db.Decimal(12, 2)
-  paymentMethod        String            @map("payment_method") @db.VarChar(30) // 'cash', 'upi', 'card', 'bank_transfer'
+  paymentMethod        String            @map("payment_method") @db.VarChar(30) // 'cash', 'upi', 'card', 'bank_transfer', 'online'
   transactionReference String?           @map("transaction_reference") @db.VarChar(150)
   status               String            @default("successful") @db.VarChar(20) // 'successful', 'pending', 'failed'
+  gatewayProvider      String?           @map("gateway_provider") @db.VarChar(50)
+  gatewayOrderId       String?           @map("gateway_order_id") @db.VarChar(150)
+  gatewayPaymentId     String?           @map("gateway_payment_id") @db.VarChar(150)
+  gatewayVerified      Boolean           @default(false) @map("gateway_verified")
+  idempotencyKey       String?           @map("idempotency_key") @db.VarChar(150)
   receivedAt           DateTime          @default(now()) @map("received_at") @db.Timestamptz()
   recordedById         String?           @map("recorded_by_id") @db.Uuid
   notes                String?           @db.Text
   createdAt            DateTime          @default(now()) @map("created_at") @db.Timestamptz()
 
-  gym        Gym               @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  member     Member            @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  membership MemberMembership? @relation(fields: [membershipId], references: [id], onDelete: SetNull)
-  recordedBy User?             @relation("RecordedPayments", fields: [recordedById], references: [id], onDelete: SetNull)
+  gym         Gym                 @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member      Member              @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  membership  MemberMembership?   @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  recordedBy  User?               @relation("RecordedPayments", fields: [recordedById], references: [id], onDelete: SetNull)
+  allocations PaymentAllocation[]
+  refunds     Refund[]
 
+  @@unique([gymId, transactionNumber])
+  @@unique([gymId, idempotencyKey])
   @@index([gymId, memberId])
   @@index([gymId, status])
+  @@index([gymId, receivedAt])
+  @@index([gymId, paymentMethod])
+  @@index([collectionBatchId])
   @@map("payments")
+}
+
+// 13d. Payment Allocations (Many-to-Many Payment <-> Invoice)
+model PaymentAllocation {
+  id              String   @id @default(uuid()) @db.Uuid
+  gymId           String   @map("gym_id") @db.Uuid
+  paymentId       String   @map("payment_id") @db.Uuid
+  invoiceId       String   @map("invoice_id") @db.Uuid
+  allocatedAmount Decimal  @map("allocated_amount") @db.Decimal(12, 2)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  gym     Gym     @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, invoiceId])
+  @@index([gymId, invoiceId])
+  @@index([gymId, paymentId])
+  @@map("payment_allocations")
+}
+
+// 13e. Refunds
+model Refund {
+  id              String       @id @default(uuid()) @db.Uuid
+  gymId           String       @map("gym_id") @db.Uuid
+  paymentId       String       @map("payment_id") @db.Uuid
+  refundNumber    String       @map("refund_number") @db.VarChar(50)
+  amount          Decimal      @db.Decimal(12, 2)
+  reason          String       @db.Text
+  refundMethod    RefundMethod @default(CASH) @map("refund_method")
+  refundStatus    RefundStatus @default(COMPLETED) @map("refund_status")
+  referenceNumber String?      @map("reference_number") @db.VarChar(150)
+  refundDate      DateTime     @default(now()) @map("refund_date") @db.Timestamptz()
+  createdById     String?      @map("created_by_id") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+
+  gym       Gym     @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  payment   Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  createdBy User?   @relation("ProcessedRefunds", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([gymId, refundNumber])
+  @@index([gymId, paymentId])
+  @@index([gymId, refundStatus])
+  @@index([gymId, refundDate])
+  @@map("refunds")
+}
+
+// 13f. Atomic Document Sequences
+model DocumentSequence {
+  id        String   @id @default(uuid()) @db.Uuid
+  gymId     String   @map("gym_id") @db.Uuid
+  docType   String   @map("doc_type") @db.VarChar(30)
+  year      Int
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  gym Gym @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@unique([gymId, docType, year])
+  @@map("document_sequences")
+}
+
+// 13g. Billing Notification Events
+model BillingNotification {
+  id        String   @id @default(uuid()) @db.Uuid
+  gymId     String   @map("gym_id") @db.Uuid
+  memberId  String   @map("member_id") @db.Uuid
+  invoiceId String?  @map("invoice_id") @db.Uuid
+  paymentId String?  @map("payment_id") @db.Uuid
+  eventType String   @map("event_type") @db.VarChar(50)
+  title     String   @db.VarChar(200)
+  message   String   @db.Text
+  status    String   @default("queued") @db.VarChar(20)
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  gym Gym @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, eventType, createdAt])
+  @@index([gymId, memberId])
+  @@map("billing_notifications")
 }
 
 // 14. Attendance

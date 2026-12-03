@@ -5,9 +5,14 @@ import { UserPlus, CalendarCheck, Receipt, Sparkles, CreditCard } from 'lucide-r
 export interface QuickActionsProps {
   onRegisterMember?: () => void;
   onManageMemberships?: () => void;
+  onRecordPayment?: () => void;
 }
 
-export const QuickActions: React.FC<QuickActionsProps> = ({ onRegisterMember, onManageMemberships }) => {
+export const QuickActions: React.FC<QuickActionsProps> = ({
+  onRegisterMember,
+  onManageMemberships,
+  onRecordPayment,
+}) => {
   return (
     <div className="glass-panel rounded-3xl p-5 space-y-4">
       <div className="flex items-center justify-between">
@@ -61,7 +66,8 @@ export const QuickActions: React.FC<QuickActionsProps> = ({ onRegisterMember, on
         <Button
           variant="secondary"
           icon={<Receipt className="w-4 h-4 text-[#8C7611]" />}
-          className="justify-start py-3 px-4 rounded-2xl"
+          className="justify-start py-3 px-4 rounded-2xl cursor-pointer"
+          onClick={onRecordPayment}
         >
           <div className="text-left">
             <p className="font-bold text-xs text-[#303943] leading-none">Record Payment</p>

@@ -1,6 +1,9 @@
 import { prisma } from '../../config/database';
 import { AppError } from '../../utils/AppError';
 import { auditService } from '../audit/audit.service';
+import { invoicesService } from '../invoices/invoices.service';
+import { paymentsService } from '../payments/payments.service';
+import { toCents, fromCents } from '../../utils/money';
 import {
   CreateMemberInput,
   UpdateMemberInput,
@@ -192,11 +195,42 @@ export class MembersService {
                 planNameSnapshot: true,
               },
             },
+            allocations: {
+              include: {
+                invoice: {
+                  select: { id: true, invoiceNumber: true },
+                },
+              },
+            },
+            refunds: true,
             recordedBy: {
               select: { id: true, fullName: true },
             },
           },
           orderBy: { receivedAt: 'desc' },
+        },
+        invoices: {
+          include: {
+            items: true,
+            membership: {
+              select: { id: true, membershipCode: true, planNameSnapshot: true },
+            },
+            allocations: {
+              include: {
+                payment: {
+                  select: {
+                    id: true,
+                    receiptNumber: true,
+                    transactionNumber: true,
+                    paymentMethod: true,
+                    status: true,
+                    receivedAt: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
         },
         attendance: {
           include: {
@@ -219,22 +253,47 @@ export class MembersService {
     const activeMemberships = member.memberships.filter((m) => m.status === 'active').length;
 
     // Successful payments total
-    const totalPayments = member.payments
+    const totalPaymentsCents = member.payments
       .filter((p) => p.status === 'successful')
-      .reduce((sum, p) => sum + Number(p.amount), 0);
+      .reduce((sum, p) => sum + toCents(p.amount), 0);
 
-    // Pending amount across all memberships
-    let pendingAmount = 0;
-    for (const mem of member.memberships) {
-      const finalAmt = Number(mem.finalAmount);
-      const paid = mem.payments
-        .filter((p) => p.status === 'successful')
-        .reduce((sum, p) => sum + Number(p.amount), 0);
-      const diff = finalAmt - paid;
-      if (diff > 0) {
-        pendingAmount += diff;
+    const totalRefundedCents = member.payments.reduce(
+      (sum, p) =>
+        sum +
+        p.refunds
+          .filter((r) => r.refundStatus === 'COMPLETED')
+          .reduce((rSum, r) => rSum + toCents(r.amount), 0),
+      0
+    );
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // Pending amount from non-cancelled invoices (fallback to memberships if no invoices)
+    let pendingAmountCents = 0;
+    const activeInvoices = member.invoices.filter(
+      (inv) => inv.status !== 'CANCELLED' && inv.status !== 'VOID'
+    );
+    if (activeInvoices.length > 0) {
+      for (const inv of activeInvoices) {
+        const diff = toCents(inv.totalAmount) - toCents(inv.paidAmount);
+        if (diff > 0) pendingAmountCents += diff;
+      }
+    } else {
+      for (const mem of member.memberships) {
+        const finalAmt = toCents(mem.finalAmount);
+        const paid = mem.payments
+          .filter((p) => p.status === 'successful')
+          .reduce((sum, p) => sum + toCents(p.amount), 0);
+        const diff = finalAmt - paid;
+        if (diff > 0) {
+          pendingAmountCents += diff;
+        }
       }
     }
+    const totalPayments = fromCents(totalPaymentsCents);
+    const totalRefunded = fromCents(totalRefundedCents);
+    const pendingAmount = fromCents(pendingAmountCents);
 
     // 2. Attendance Summary
     const totalAttendance = member.attendance.length;
@@ -272,10 +331,27 @@ export class MembersService {
 
     return {
       ...member,
+      invoices: member.invoices.map((inv) => {
+        const outCents = Math.max(0, toCents(inv.totalAmount) - toCents(inv.paidAmount));
+        const isOverdue =
+          outCents > 0 &&
+          inv.status !== 'CANCELLED' &&
+          inv.status !== 'VOID' &&
+          new Date(inv.dueDate) < today;
+        return {
+          ...inv,
+          totalAmount: Number(inv.totalAmount),
+          paidAmount: Number(inv.paidAmount),
+          outstandingAmount: fromCents(outCents),
+          isOverdue,
+          effectiveStatus: isOverdue ? 'OVERDUE' : inv.status,
+        };
+      }),
       summary: {
         totalMemberships,
         activeMemberships,
         totalPayments,
+        totalRefunded,
         pendingAmount,
         totalAttendance,
         attendanceThisMonth,
@@ -353,6 +429,28 @@ export class MembersService {
         },
       });
 
+      await invoicesService.createInvoice(
+        gymId,
+        actorUserId,
+        {
+          memberId,
+          membershipId: created.id,
+          issueDate: startDate.toISOString().slice(0, 10),
+          dueDate: startDate.toISOString().slice(0, 10),
+          items: [
+            {
+              planId: plan.id,
+              description: `${plan.name} (${created.membershipCode})`,
+              quantity: 1,
+              unitPrice: Number(plan.price),
+              discountAmount: Math.max(0, Number(plan.price) - finalAmount),
+            },
+          ],
+        },
+        ipAddress,
+        tx
+      );
+
       await auditService.log(
         {
           gymId,
@@ -382,56 +480,27 @@ export class MembersService {
     gymId: string,
     memberId: string,
     actorUserId: string,
-    input: CreatePaymentInput,
+    input: CreatePaymentInput & { invoiceId?: string | null; idempotencyKey?: string | null },
     ipAddress?: string
   ) {
-    const member = await prisma.member.findFirst({
-      where: { id: memberId, gymId },
-    });
-    if (!member) {
-      throw new AppError('Member not found', 404, 'MEMBER_NOT_FOUND');
-    }
+    const result = await paymentsService.collectPayment(
+      gymId,
+      actorUserId,
+      {
+        memberId,
+        invoiceId: input.invoiceId || null,
+        membershipId: input.membershipId || null,
+        amount: input.amount,
+        paymentMethod: (input.paymentMethod as any) || 'cash',
+        transactionReference: input.transactionReference || null,
+        notes: input.notes || null,
+        idempotencyKey: input.idempotencyKey || null,
+        allowGeneralInvoice: !input.invoiceId && !input.membershipId,
+      },
+      ipAddress
+    );
 
-    const receiptNumber = await this.generateNextReceiptNumber(gymId);
-
-    const payment = await prisma.$transaction(async (tx) => {
-      const created = await tx.payment.create({
-        data: {
-          gymId,
-          memberId,
-          membershipId: input.membershipId || null,
-          receiptNumber,
-          amount: input.amount,
-          paymentMethod: input.paymentMethod,
-          transactionReference: input.transactionReference || null,
-          status: 'successful',
-          receivedAt: new Date(),
-          recordedById: actorUserId || null,
-          notes: input.notes || null,
-        },
-      });
-
-      await auditService.log(
-        {
-          gymId,
-          userId: actorUserId,
-          action: 'payment_recorded',
-          entityType: 'payment',
-          entityId: created.id,
-          newValues: {
-            receiptNumber: created.receiptNumber,
-            amount: input.amount,
-            method: input.paymentMethod,
-          },
-          ipAddress,
-        },
-        tx
-      );
-
-      return created;
-    });
-
-    return payment;
+    return result.primaryPayment;
   }
 
   async markAttendance(

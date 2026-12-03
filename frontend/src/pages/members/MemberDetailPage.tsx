@@ -86,6 +86,7 @@ interface MembershipRecord {
 interface PaymentRecord {
   id: string;
   receiptNumber: string;
+  transactionNumber?: string | null;
   amount: number;
   paymentMethod: string;
   transactionReference?: string | null;
@@ -93,7 +94,21 @@ interface PaymentRecord {
   receivedAt: string;
   notes?: string | null;
   membership?: { id: string; membershipCode: string; planNameSnapshot: string } | null;
+  allocations?: { invoice: { id: string; invoiceNumber: string } }[];
   recordedBy?: { id: string; fullName: string } | null;
+}
+
+interface MemberInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  issueDate: string;
+  dueDate: string;
+  totalAmount: number;
+  paidAmount: number;
+  outstandingAmount: number;
+  effectiveStatus: string;
+  isOverdue: boolean;
+  membership?: { id: string; membershipCode: string; planNameSnapshot: string } | null;
 }
 
 interface AttendanceRecord {
@@ -120,6 +135,7 @@ interface MemberSummary {
   totalMemberships: number;
   activeMemberships: number;
   totalPayments: number;
+  totalRefunded?: number;
   pendingAmount: number;
   totalAttendance: number;
   attendanceThisMonth: number;
@@ -166,6 +182,7 @@ interface MemberData {
   createdBy?: { id: string; fullName: string; email?: string } | null;
   memberships: MembershipRecord[];
   payments: PaymentRecord[];
+  invoices?: MemberInvoiceRecord[];
   attendance: AttendanceRecord[];
   summary: MemberSummary;
   timeline: TimelineItem[];
@@ -480,18 +497,21 @@ export const MemberDetailPage: React.FC = () => {
     e.preventDefault();
     if (paymentForm.amount <= 0) return;
     setIsSubmitting(true);
+    setActionError(null);
     try {
       const res = await fetch(`/api/v1/members/${memberId}/payments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(paymentForm),
       });
-      if (res.ok) {
-        setIsPaymentModalOpen(false);
-        await fetchMember();
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Failed to record payment');
       }
-    } catch (err) {
-      console.error('Failed to record payment:', err);
+      setIsPaymentModalOpen(false);
+      await fetchMember();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to record payment');
     } finally {
       setIsSubmitting(false);
     }
@@ -1551,6 +1571,11 @@ export const MemberDetailPage: React.FC = () => {
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
                   <span className="block text-[11px] font-semibold text-[#84909D] uppercase">Total Paid</span>
                   <span className="text-lg font-extrabold text-emerald-700">₹{member.summary.totalPayments.toLocaleString('en-IN')}</span>
+                  {Boolean(member.summary.totalRefunded) && (
+                    <span className="block text-[10px] font-semibold text-rose-600">
+                      Refunded: ₹{Number(member.summary.totalRefunded).toLocaleString('en-IN')}
+                    </span>
+                  )}
                 </div>
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
                   <span className="block text-[11px] font-semibold text-[#84909D] uppercase">Pending Amount</span>
@@ -1559,17 +1584,119 @@ export const MemberDetailPage: React.FC = () => {
                   </span>
                 </div>
                 <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-xs">
-                  <span className="block text-[11px] font-semibold text-[#84909D] uppercase">Transactions</span>
-                  <span className="text-lg font-extrabold text-[#303943]">{member.payments.length} Receipts</span>
+                  <span className="block text-[11px] font-semibold text-[#84909D] uppercase">Invoices / Receipts</span>
+                  <span className="text-lg font-extrabold text-[#303943]">
+                    {member.invoices?.length || 0} Inv / {member.payments.length} Rec
+                  </span>
                 </div>
-                <div className="flex items-center">
+                <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setIsPaymentModalOpen(true)}
-                    className="w-full h-full py-3 px-4 rounded-2xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center space-x-2 shadow-xs transition-colors cursor-pointer"
+                    onClick={() => {
+                      setActionError(null);
+                      setIsPaymentModalOpen(true);
+                    }}
+                    className="flex-1 h-full py-3 px-3 rounded-2xl bg-[#0F172A] hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center space-x-1.5 shadow-xs transition-colors cursor-pointer"
                   >
                     <Plus className="w-4 h-4 text-emerald-400" />
-                    <span>+ Record Payment</span>
+                    <span>Quick Pay</span>
                   </button>
+                  <button
+                    onClick={() => navigate(`/payments/collect?memberId=${member.id}`)}
+                    className="h-full py-3 px-3 rounded-2xl bg-[#346CB0] hover:bg-[#2b5992] text-white text-xs font-bold flex items-center justify-center shadow-xs transition-colors cursor-pointer"
+                    title="Open Full Payment Collection (Split & Multi-Invoice)"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Invoice History Table */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200/80 bg-slate-50/60 flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#303943]">Invoice History</h3>
+                    <span className="text-[11px] text-[#84909D]">Membership &amp; billing invoices with historical snapshots</span>
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-md bg-purple-50 text-[#644EA6] text-xs font-bold border border-purple-200">
+                    Total: {member.invoices?.length || 0}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50/80 text-[#84909D] font-bold uppercase text-[10px] tracking-wider border-b border-slate-200">
+                        <th className="py-3 px-4 border-r border-slate-200">Invoice #</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Membership / Plan</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Issue / Due</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Total (₹)</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Paid (₹)</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Balance (₹)</th>
+                        <th className="py-3 px-4 border-r border-slate-200">Status</th>
+                        <th className="py-3 px-4 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium text-[#303943]">
+                      {!member.invoices || member.invoices.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-6 text-center text-xs text-[#84909D]">
+                            No invoices found for this member.
+                          </td>
+                        </tr>
+                      ) : (
+                        member.invoices.map((inv) => (
+                          <tr key={inv.id} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="py-3 px-4 font-mono font-bold text-[#346CB0] border-r border-slate-200/60">
+                              <button
+                                onClick={() => navigate(`/payments/invoices/${inv.id}`)}
+                                className="hover:underline cursor-pointer"
+                              >
+                                {inv.invoiceNumber}
+                              </button>
+                            </td>
+                            <td className="py-3 px-4 border-r border-slate-200/60">
+                              {inv.membership?.planNameSnapshot || 'General Invoice'}
+                            </td>
+                            <td className="py-3 px-4 border-r border-slate-200/60">
+                              {new Date(inv.issueDate).toLocaleDateString('en-GB')} /{' '}
+                              <span className={inv.isOverdue ? 'text-rose-600 font-bold' : ''}>
+                                {new Date(inv.dueDate).toLocaleDateString('en-GB')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-bold border-r border-slate-200/60">
+                              ₹{Number(inv.totalAmount).toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4 font-bold text-emerald-700 border-r border-slate-200/60">
+                              ₹{Number(inv.paidAmount).toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4 font-bold text-amber-700 border-r border-slate-200/60">
+                              ₹{Number(inv.outstandingAmount).toLocaleString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4 border-r border-slate-200/60">
+                              <StatusBadge status={inv.effectiveStatus} />
+                            </td>
+                            <td className="py-3 px-4 text-center space-x-2">
+                              <button
+                                onClick={() => navigate(`/payments/invoices/${inv.id}`)}
+                                className="text-xs font-bold text-[#346CB0] hover:underline cursor-pointer"
+                              >
+                                View
+                              </button>
+                              {inv.outstandingAmount > 0 && inv.effectiveStatus !== 'CANCELLED' && (
+                                <button
+                                  onClick={() =>
+                                    navigate(`/payments/collect?memberId=${member.id}&invoiceId=${inv.id}`)
+                                  }
+                                  className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+                                >
+                                  Pay
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -2360,6 +2487,11 @@ export const MemberDetailPage: React.FC = () => {
             </div>
 
             <form onSubmit={handlePaymentSubmit} className="space-y-4">
+              {actionError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                  {actionError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold text-[#303943] mb-1">For Membership</label>
                 <select

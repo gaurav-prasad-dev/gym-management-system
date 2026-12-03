@@ -15,6 +15,13 @@ import { RenewalsPage } from './pages/memberships/RenewalsPage';
 import { AddMembershipPlanPage } from './pages/memberships/AddMembershipPlanPage';
 import { EditMembershipPlanPage } from './pages/memberships/EditMembershipPlanPage';
 import { AssignMembershipPage } from './pages/memberships/AssignMembershipPage';
+import { PaymentDashboardPage } from './pages/payments/PaymentDashboardPage';
+import { PaymentRecordsPage } from './pages/payments/PaymentRecordsPage';
+import { CollectPaymentPage } from './pages/payments/CollectPaymentPage';
+import { PendingPaymentsPage } from './pages/payments/PendingPaymentsPage';
+import { InvoicesReceiptsPage } from './pages/payments/InvoicesReceiptsPage';
+import { InvoiceDetailPage } from './pages/payments/InvoiceDetailPage';
+import { RefundsPage } from './pages/payments/RefundsPage';
 import { Calendar } from 'lucide-react';
 
 function DashboardView() {
@@ -51,6 +58,7 @@ function DashboardView() {
       <QuickActions
         onRegisterMember={() => navigate('/members/add')}
         onManageMemberships={() => navigate('/memberships')}
+        onRecordPayment={() => navigate('/payments/collect')}
       />
 
       {/* 2. Core Operational Metrics Cards */}
@@ -90,6 +98,13 @@ export default function App() {
           <Route path="/memberships/plans/new" element={<AddMembershipPlanPage />} />
           <Route path="/memberships/plans/:id/edit" element={<EditMembershipPlanPage />} />
           <Route path="/memberships/assign" element={<AssignMembershipPage />} />
+          <Route path="/payments" element={<PaymentDashboardPage />} />
+          <Route path="/payments/collect" element={<CollectPaymentPage />} />
+          <Route path="/payments/records" element={<PaymentRecordsPage />} />
+          <Route path="/payments/pending" element={<PendingPaymentsPage />} />
+          <Route path="/payments/invoices" element={<InvoicesReceiptsPage />} />
+          <Route path="/payments/invoices/:id" element={<InvoiceDetailPage />} />
+          <Route path="/payments/refunds" element={<RefundsPage />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </MainLayout>

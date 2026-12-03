@@ -44,3 +44,18 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #A8C9ED;
 }
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  aside,
+  .no-print {
+    display: none !important;
+  }
+  .print-area {
+    box-shadow: none !important;
+    border: 1px solid #e2e8f0 !important;
+    background: #ffffff !important;
+  }
+}

@@ -24,9 +24,10 @@ export const assignMembershipSchema = z.object({
   discountAmount: z.coerce.number().min(0).default(0),
   finalAmount: z.coerce.number().min(0).optional(),
   initialPaymentAmount: z.coerce.number().min(0).optional(),
-  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']).optional(),
+  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer', 'online']).optional(),
   paymentReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  idempotencyKey: z.string().trim().max(150).optional().nullable(),
 });
 
 export const masterCreateMembershipSchema = z.object({
@@ -52,10 +53,11 @@ export const masterCreateMembershipSchema = z.object({
   manualDiscountAmount: z.coerce.number().min(0).default(0),
   finalAmount: z.coerce.number().min(0).optional(),
   initialPaymentAmount: z.coerce.number().min(0).optional(),
-  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']).optional(),
+  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer', 'online']).optional(),
   paymentReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
   renewalPolicy: z.enum(['immediately', 'after_expiry']).optional(),
+  idempotencyKey: z.string().trim().max(150).optional().nullable(),
 });
 
 // Scheme Schemas
@@ -108,9 +110,10 @@ export const renewMembershipSchema = z.object({
   schemeId: z.string().uuid().optional().nullable(),
   manualDiscountAmount: z.coerce.number().min(0).default(0),
   initialPaymentAmount: z.coerce.number().min(0).default(0),
-  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']).optional(),
+  initialPaymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer', 'online']).optional(),
   paymentReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  idempotencyKey: z.string().trim().max(150).optional().nullable(),
 });
 
 // Change Plan Schema
@@ -118,9 +121,10 @@ export const changePlanSchema = z.object({
   newPlanId: z.string().uuid('Invalid new plan ID'),
   effectiveDate: z.string().min(1, 'Effective date is required'),
   adjustmentAmount: z.coerce.number().min(0).default(0),
-  paymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']).optional(),
+  paymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer', 'online']).optional(),
   paymentReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  idempotencyKey: z.string().trim().max(150).optional().nullable(),
 });
 
 export const subscriptionsQuerySchema = z.object({

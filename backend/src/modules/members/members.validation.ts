@@ -82,10 +82,12 @@ export const createMembershipSchema = z.object({
 
 export const createPaymentSchema = z.object({
   membershipId: z.string().uuid('Invalid membership ID').optional().nullable(),
+  invoiceId: z.string().uuid('Invalid invoice ID').optional().nullable(),
   amount: z.coerce.number().positive('Amount must be greater than zero'),
-  paymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer']),
+  paymentMethod: z.enum(['cash', 'upi', 'card', 'bank_transfer', 'online']),
   transactionReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  idempotencyKey: z.string().trim().max(150).optional().nullable(),
 });
 
 export const createAttendanceSchema = z.object({

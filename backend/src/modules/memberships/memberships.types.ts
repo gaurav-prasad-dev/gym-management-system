@@ -23,9 +23,10 @@ export interface AssignMembershipInput {
   discountAmount?: number;
   finalAmount?: number;
   initialPaymentAmount?: number;
-  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer';
+  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'online';
   paymentReference?: string;
   notes?: string;
+  idempotencyKey?: string;
 }
 
 export interface MasterCreateMembershipInput {
@@ -48,10 +49,11 @@ export interface MasterCreateMembershipInput {
   manualDiscountAmount?: number;
   finalAmount?: number;
   initialPaymentAmount?: number;
-  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer';
+  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'online';
   paymentReference?: string | null;
   notes?: string | null;
   renewalPolicy?: 'immediately' | 'after_expiry';
+  idempotencyKey?: string | null;
 }
 
 export interface CreateSchemeInput {
@@ -99,18 +101,20 @@ export interface RenewMembershipInput {
   schemeId?: string | null;
   manualDiscountAmount?: number;
   initialPaymentAmount?: number;
-  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer';
+  initialPaymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'online';
   paymentReference?: string | null;
   notes?: string | null;
+  idempotencyKey?: string | null;
 }
 
 export interface ChangePlanInput {
   newPlanId: string;
   effectiveDate: string;
   adjustmentAmount?: number;
-  paymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer';
+  paymentMethod?: 'cash' | 'upi' | 'card' | 'bank_transfer' | 'online';
   paymentReference?: string | null;
   notes?: string | null;
+  idempotencyKey?: string | null;
 }
 
 export interface SubscriptionsQuery {

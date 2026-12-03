@@ -442,6 +442,16 @@ export const RenewalsPage: React.FC = () => {
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
                           </a>
+                          {item.pendingAmount > 0 && (
+                            <button
+                              onClick={() =>
+                                navigate(`/payments/collect?memberId=${item.member?.id}`)
+                              }
+                              className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold cursor-pointer"
+                            >
+                              <span>Pay Due</span>
+                            </button>
+                          )}
                           <button
                             onClick={() =>
                               navigate(

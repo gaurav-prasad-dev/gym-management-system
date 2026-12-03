@@ -1,6 +1,21 @@
 import React from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Dumbbell, LogOut, X, Users, CreditCard, Tag, RotateCcw } from 'lucide-react';
+import {
+  LayoutDashboard,
+  Dumbbell,
+  LogOut,
+  X,
+  Users,
+  CreditCard,
+  Tag,
+  RotateCcw,
+  Wallet,
+  Receipt,
+  Clock,
+  FileText,
+  Undo2,
+  PlusCircle,
+} from 'lucide-react';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -30,6 +45,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     !location.pathname.startsWith('/memberships/renewals');
   const isSchemesActive = location.pathname.startsWith('/memberships/schemes');
   const isRenewalsActive = location.pathname.startsWith('/memberships/renewals');
+  const isPaymentDashActive = location.pathname === '/payments';
+  const isCollectPaymentActive = location.pathname.startsWith('/payments/collect');
+  const isPaymentRecordsActive = location.pathname.startsWith('/payments/records');
+  const isPendingPaymentsActive = location.pathname.startsWith('/payments/pending');
+  const isInvoicesActive = location.pathname.startsWith('/payments/invoices');
+  const isRefundsActive = location.pathname.startsWith('/payments/refunds');
 
   return (
     <>
@@ -145,6 +166,91 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <RotateCcw className="w-4 h-4 text-[#346CB0]" />
                 <span>Renewals</span>
+              </NavLink>
+            </div>
+          </div>
+
+          <div>
+            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#AAB4BE]">
+              PAYMENT &amp; BILLING
+            </span>
+            <div className="mt-2 space-y-1">
+              <NavLink
+                to="/payments"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isPaymentDashActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Wallet className="w-4 h-4 text-[#346CB0]" />
+                <span>Payment Dashboard</span>
+              </NavLink>
+
+              <NavLink
+                to="/payments/collect"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isCollectPaymentActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <PlusCircle className="w-4 h-4 text-emerald-600" />
+                <span>Collect Payment</span>
+              </NavLink>
+
+              <NavLink
+                to="/payments/records"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isPaymentRecordsActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Receipt className="w-4 h-4 text-[#346CB0]" />
+                <span>Payment Records</span>
+              </NavLink>
+
+              <NavLink
+                to="/payments/pending"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isPendingPaymentsActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Clock className="w-4 h-4 text-amber-600" />
+                <span>Pending Payments</span>
+              </NavLink>
+
+              <NavLink
+                to="/payments/invoices"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isInvoicesActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <FileText className="w-4 h-4 text-[#346CB0]" />
+                <span>Invoices &amp; Receipts</span>
+              </NavLink>
+
+              <NavLink
+                to="/payments/refunds"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isRefundsActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <Undo2 className="w-4 h-4 text-rose-600" />
+                <span>Refund Management</span>
               </NavLink>
             </div>
           </div>
