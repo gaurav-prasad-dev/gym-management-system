@@ -260,9 +260,11 @@ async function run() {
       if (testStaffId) {
         const staffRec = await prisma.staff.findUnique({ where: { id: testStaffId }, select: { userId: true } });
         if (staffRec) {
-          await prisma.userRole.deleteMany({ where: { userId: staffRec.userId } });
           await prisma.staff.delete({ where: { id: testStaffId } });
-          await prisma.user.delete({ where: { id: staffRec.userId } });
+          if (staffRec.userId) {
+            await prisma.userRole.deleteMany({ where: { userId: staffRec.userId } });
+            await prisma.user.delete({ where: { id: staffRec.userId } });
+          }
         }
       }
       if (testRoleId) {

@@ -15,6 +15,8 @@ import {
   FileText,
   Undo2,
   PlusCircle,
+  UserCog,
+  UserPlus,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -51,6 +53,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isPendingPaymentsActive = location.pathname.startsWith('/payments/pending');
   const isInvoicesActive = location.pathname.startsWith('/payments/invoices');
   const isRefundsActive = location.pathname.startsWith('/payments/refunds');
+  const isStaffDirectoryActive =
+    location.pathname === '/staff' ||
+    (location.pathname.startsWith('/staff/') && !location.pathname.startsWith('/staff/add'));
+  const isAddStaffActive = location.pathname.startsWith('/staff/add');
 
   return (
     <>
@@ -251,6 +257,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <Undo2 className="w-4 h-4 text-rose-600" />
                 <span>Refund Management</span>
+              </NavLink>
+            </div>
+          </div>
+
+          <div>
+            <span className="px-3 text-[10px] font-bold uppercase tracking-wider text-[#AAB4BE]">
+              OPERATIONS &amp; STAFF
+            </span>
+            <div className="mt-2 space-y-1">
+              <NavLink
+                to="/staff"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isStaffDirectoryActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <UserCog className="w-4 h-4 text-[#346CB0]" />
+                <span>Staff Directory</span>
+              </NavLink>
+
+              <NavLink
+                to="/staff/add"
+                onClick={onClose}
+                className={`w-full flex items-center space-x-3 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all duration-150 ${
+                  isAddStaffActive
+                    ? 'bg-[#EBF3FB] text-[#303943] shadow-glass-sm'
+                    : 'text-[#84909D] hover:text-[#303943] hover:bg-white/60'
+                }`}
+              >
+                <UserPlus className="w-4 h-4 text-[#346CB0]" />
+                <span>Add Staff</span>
               </NavLink>
             </div>
           </div>

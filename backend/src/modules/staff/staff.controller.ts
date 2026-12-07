@@ -3,10 +3,20 @@ import { staffService } from './staff.service';
 import { sendSuccess, sendCreated, sendPaginated } from '../../utils/response';
 
 export class StaffController {
+  async getStaffStats(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const stats = await staffService.getStaffStats(gymId);
+      sendSuccess(res, 'Staff statistics retrieved successfully', stats);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getStaffList(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const gymId = req.user!.gymId;
-      const result = await staffService.getStaffList(gymId, req.query);
+      const result = await staffService.getStaffList(gymId, req.query as any);
       sendPaginated(res, 'Staff list retrieved successfully', result.items, result.pagination);
     } catch (error) {
       next(error);
@@ -16,8 +26,9 @@ export class StaffController {
   async getStaffById(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const gymId = req.user!.gymId;
+      const actorUserId = req.user?.userId;
       const staffId = req.params.id as string;
-      const staff = await staffService.getStaffById(gymId, staffId);
+      const staff = await staffService.getStaffById(gymId, staffId, actorUserId);
       sendSuccess(res, 'Staff details retrieved successfully', staff);
     } catch (error) {
       next(error);
@@ -103,6 +114,57 @@ export class StaffController {
         ipAddress
       );
       sendSuccess(res, 'Staff roles assigned successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async toggleLoginAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const actorUserId = req.user!.userId;
+      const staffId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const result = await staffService.toggleLoginAccess(
+        gymId,
+        staffId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendSuccess(res, 'Staff login access updated successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async getStaffSalaryHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const staffId = req.params.id as string;
+      const history = await staffService.getStaffSalaryHistory(gymId, staffId);
+      sendSuccess(res, 'Staff salary history retrieved successfully', history);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async upsertStaffSalary(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const actorUserId = req.user!.userId;
+      const staffId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const salary = await staffService.upsertStaffSalary(
+        gymId,
+        staffId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendCreated(res, 'Staff salary updated successfully', salary);
     } catch (error) {
       next(error);
     }

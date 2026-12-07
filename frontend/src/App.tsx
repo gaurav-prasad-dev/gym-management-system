@@ -22,6 +22,10 @@ import { PendingPaymentsPage } from './pages/payments/PendingPaymentsPage';
 import { InvoicesReceiptsPage } from './pages/payments/InvoicesReceiptsPage';
 import { InvoiceDetailPage } from './pages/payments/InvoiceDetailPage';
 import { RefundsPage } from './pages/payments/RefundsPage';
+import { StaffDirectoryPage } from './pages/staff/StaffDirectoryPage';
+import { AddStaffPage } from './pages/staff/AddStaffPage';
+import { StaffDetailPage } from './pages/staff/StaffDetailPage';
+import { EditStaffPage } from './pages/staff/EditStaffPage';
 import { Calendar } from 'lucide-react';
 
 function DashboardView() {
@@ -105,6 +109,10 @@ export default function App() {
           <Route path="/payments/invoices" element={<InvoicesReceiptsPage />} />
           <Route path="/payments/invoices/:id" element={<InvoiceDetailPage />} />
           <Route path="/payments/refunds" element={<RefundsPage />} />
+          <Route path="/staff" element={<StaffDirectoryPage />} />
+          <Route path="/staff/add" element={<AddStaffPage />} />
+          <Route path="/staff/:id" element={<StaffDetailPage />} />
+          <Route path="/staff/:id/edit" element={<EditStaffPage />} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </MainLayout>

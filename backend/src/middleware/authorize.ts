@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../utils/AppError';
 
-export const requirePermission = (permissionKey: string) => {
+export const requirePermission = (permissionKey: string | string[]) => {
+  const requiredKeys = Array.isArray(permissionKey) ? permissionKey : [permissionKey];
+
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.user) {
@@ -34,9 +36,10 @@ export const requirePermission = (permissionKey: string) => {
         }
       }
 
-      if (!effectivePermissions.has(permissionKey)) {
+      const hasAny = requiredKeys.some((key) => effectivePermissions.has(key));
+      if (!hasAny) {
         throw new AppError(
-          `Permission denied: requires '${permissionKey}'`,
+          `Permission denied: requires '${requiredKeys.join("' or '")}'`,
           403,
           'FORBIDDEN'
         );

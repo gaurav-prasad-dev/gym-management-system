@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { rolesController } from './roles.controller';
 import { authenticate } from '../../middleware/authenticate';
+import { authenticateBilling } from '../../middleware/billingAuth';
 import { requirePermission } from '../../middleware/authorize';
 import { validateRequest } from '../../middleware/validate';
 import {
@@ -23,8 +24,18 @@ permissionsRouter.get('/modules', authenticate, requirePermission('roles.manage'
 );
 
 // ==================== Roles Endpoints ====================
-rolesRouter.get('/', authenticate, requirePermission('roles.manage'), (req, res, next) =>
-  rolesController.getRoles(req, res, next)
+rolesRouter.get(
+  '/',
+  authenticateBilling,
+  requirePermission([
+    'roles.manage',
+    'staff.manage_roles',
+    'staff.create',
+    'staff.update',
+    'staff.manage',
+    'staff.view',
+  ]),
+  (req, res, next) => rolesController.getRoles(req, res, next)
 );
 
 rolesRouter.get(
