@@ -137,6 +137,32 @@ export class MembersController {
     }
   }
 
+  async restoreMember(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId, actorUserId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const result = await membersService.restoreMember(gymId, memberId, actorUserId, ipAddress);
+      sendSuccess(res, 'Member restored successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async deleteMember(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { gymId, actorUserId } = await resolveContext(req);
+      const memberId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const result = await membersService.deleteMember(gymId, memberId, actorUserId, ipAddress);
+      sendSuccess(res, 'Member deleted permanently', result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getPlans(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { gymId } = await resolveContext(req);

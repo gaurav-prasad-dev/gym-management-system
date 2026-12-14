@@ -18,6 +18,8 @@ import {
   Calendar,
   Hash,
   Mail,
+  HeartPulse,
+  X,
 } from 'lucide-react';
 
 interface AddMemberPageProps {
@@ -41,12 +43,14 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
   const todayStr = new Date().toISOString().split('T')[0];
 
   const [formData, setFormData] = useState({
-    registrationDate: todayStr,
+    joiningDate: todayStr,
+    profileImage: '',
     firstName: '',
     lastName: '',
     gender: 'male',
     dateOfBirth: '',
     occupation: '',
+    bloodGroup: '',
     phone: '',
     alternatePhone: '',
     email: '',
@@ -57,13 +61,40 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
     emergencyContactName: '',
     emergencyContactRelation: '',
     emergencyContactPhone: '',
+    height: '',
+    weight: '',
+    fitnessGoal: '',
+    fitnessExperience: '',
+    medicalConditions: '',
+    injuries: '',
+    allergies: '',
     source: 'Walk-in',
+    referredBy: '',
+    tags: '',
     notes: '',
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+
+  const handlePhotoSelect = (file: File) => {
+    if (file.size > 1024 * 1024) {
+      setErrors((prev) => ({
+        ...prev,
+        profileImage: 'Profile photo must be under 1MB',
+      }));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setFormData((prev) => ({ ...prev, profileImage: reader.result as string }));
+        setErrors((prev) => ({ ...prev, profileImage: '' }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
@@ -99,12 +130,22 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
     setServerError(null);
 
     try {
+      const parsedTags = formData.tags
+        ? formData.tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : undefined;
+
       const payload = {
+        joiningDate: formData.joiningDate || todayStr,
+        profileImage: formData.profileImage || undefined,
         firstName: formData.firstName.trim(),
         lastName: formData.lastName.trim(),
         gender: formData.gender,
         dateOfBirth: formData.dateOfBirth ? formData.dateOfBirth : undefined,
         occupation: formData.occupation.trim() || undefined,
+        bloodGroup: formData.bloodGroup.trim() || undefined,
         phone: formData.phone.trim(),
         alternatePhone: formData.alternatePhone.trim() || undefined,
         email: formData.email.trim() || undefined,
@@ -115,7 +156,16 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
         emergencyContactName: formData.emergencyContactName.trim() || undefined,
         emergencyContactRelation: formData.emergencyContactRelation.trim() || undefined,
         emergencyContactPhone: formData.emergencyContactPhone.trim() || undefined,
+        height: formData.height.trim() || undefined,
+        weight: formData.weight.trim() || undefined,
+        fitnessGoal: formData.fitnessGoal.trim() || undefined,
+        fitnessExperience: formData.fitnessExperience.trim() || undefined,
+        medicalConditions: formData.medicalConditions.trim() || undefined,
+        injuries: formData.injuries.trim() || undefined,
+        allergies: formData.allergies.trim() || undefined,
         source: formData.source,
+        referredBy: formData.referredBy.trim() || undefined,
+        tags: parsedTags,
         notes: formData.notes.trim() || undefined,
       };
 
@@ -192,22 +242,23 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
           }))
         }
       >
-        {/* Registration Date & Auto Member ID (Matching Booking Date & Booking ID from image-1.png) */}
+        {/* Joining Date & Auto Member ID */}
         <TextInput
-          label="Registration Date"
-          name="registrationDate"
+          label="Joining Date"
+          name="joiningDate"
           type="date"
-          value={formData.registrationDate}
+          required
+          value={formData.joiningDate}
           onChange={handleChange}
           rightIcon={<Calendar className="w-4 h-4" />}
         />
         <TextInput
           label="Member Code"
           name="memberCode"
-          value="Auto-Generated (e.g. MEM-26-27-0051)"
+          value="Auto-Generated (e.g. MEM-2026-0001)"
           disabled
           rightIcon={<Hash className="w-4 h-4" />}
-          helpText="Unique membership code will be assigned upon save"
+          helpText="Unique member ID will be assigned upon save"
         />
         <SelectInput
           label="Gender"
@@ -397,16 +448,140 @@ export const AddMemberPage: React.FC<AddMemberPageProps> = ({ onCancel, onSucces
         />
       </FormSection>
 
-      {/* Section 4: Document & Profile Photo (Matching Booking Slip from image-1.png) */}
+      {/* Section 4: Health & Fitness Profile (Optional) */}
+      <FormSection
+        icon={<HeartPulse className="w-4 h-4" />}
+        title="Health & Fitness Profile (Optional)"
+      >
+        <SelectInput
+          label="Blood Group"
+          name="bloodGroup"
+          value={formData.bloodGroup}
+          onChange={handleChange}
+          options={[
+            { label: 'Select Blood Group', value: '' },
+            { label: 'O+', value: 'O+' },
+            { label: 'A+', value: 'A+' },
+            { label: 'B+', value: 'B+' },
+            { label: 'AB+', value: 'AB+' },
+            { label: 'O-', value: 'O-' },
+            { label: 'A-', value: 'A-' },
+            { label: 'B-', value: 'B-' },
+            { label: 'AB-', value: 'AB-' },
+          ]}
+        />
+        <TextInput
+          label="Height"
+          name="height"
+          value={formData.height}
+          onChange={handleChange}
+          placeholder="e.g. 175 cm"
+        />
+        <TextInput
+          label="Weight"
+          name="weight"
+          value={formData.weight}
+          onChange={handleChange}
+          placeholder="e.g. 74 kg"
+        />
+        <TextInput
+          label="Fitness Goal"
+          name="fitnessGoal"
+          value={formData.fitnessGoal}
+          onChange={handleChange}
+          placeholder="e.g. Weight Loss, Muscle Gain"
+        />
+        <SelectInput
+          label="Fitness Experience"
+          name="fitnessExperience"
+          value={formData.fitnessExperience}
+          onChange={handleChange}
+          options={[
+            { label: 'Select Experience', value: '' },
+            { label: 'Beginner (0-6 months)', value: 'Beginner (0-6 months)' },
+            { label: 'Intermediate (1-2 years)', value: 'Intermediate (1-2 years)' },
+            { label: 'Advanced (3+ years)', value: 'Advanced (3+ years)' },
+            { label: 'Athlete / Professional', value: 'Athlete / Professional' },
+          ]}
+        />
+        <TextInput
+          label="Medical Conditions"
+          name="medicalConditions"
+          value={formData.medicalConditions}
+          onChange={handleChange}
+          placeholder="e.g. None, Asthma, BP"
+        />
+        <TextInput
+          label="Existing Injuries"
+          name="injuries"
+          value={formData.injuries}
+          onChange={handleChange}
+          placeholder="e.g. None or Knee strain"
+        />
+        <TextInput
+          label="Allergies"
+          name="allergies"
+          value={formData.allergies}
+          onChange={handleChange}
+          placeholder="e.g. None"
+        />
+        <TextInput
+          label="Referred By"
+          name="referredBy"
+          value={formData.referredBy}
+          onChange={handleChange}
+          placeholder="Name of referrer"
+        />
+        <TextInput
+          label="Tags (comma separated)"
+          name="tags"
+          value={formData.tags}
+          onChange={handleChange}
+          placeholder="Morning Batch, VIP"
+        />
+      </FormSection>
+
+      {/* Section 5: Member Profile Photo */}
       <FormSection
         icon={<FileText className="w-4 h-4" />}
-        title="Member Photo & Documentation"
+        title="Member Profile Photo"
       >
+        {formData.profileImage && (
+          <div className="col-span-full flex items-center space-x-4 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <img
+              src={formData.profileImage}
+              alt="Member preview"
+              className="w-16 h-16 rounded-2xl object-cover border border-slate-200"
+            />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-[#1E293B]">Profile photo attached</p>
+              <p className="text-[11px] text-slate-500">Click below to replace or remove</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormData((prev) => ({ ...prev, profileImage: '' }))}
+              className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold text-slate-600 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Remove</span>
+            </button>
+          </div>
+        )}
         <FileUploadDropzone
-          label="MEMBER PHOTO / ID DOCUMENT"
-          title="Upload Member Profile Picture or ID Proof"
-          subtitle="Click to browse • JPG, PNG, PDF up to 5MB"
+          label="MEMBER PROFILE PHOTO (OPTIONAL)"
+          title={
+            formData.profileImage
+              ? 'Photo ready — click to replace'
+              : 'Upload Member Profile Picture'
+          }
+          subtitle="Click to browse • JPG, PNG up to 1MB"
+          onFileSelect={handlePhotoSelect}
         />
+        {errors.profileImage && (
+          <p className="text-[11px] text-rose-500 font-semibold col-span-full">
+            {errors.profileImage}
+          </p>
+        )}
       </FormSection>
     </form>
   );

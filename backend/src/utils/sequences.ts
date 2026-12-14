@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import crypto from 'crypto';
 
-export type DocumentPrefix = 'INV' | 'TXN' | 'REC' | 'REF' | 'EMP' | 'SAL';
+export type DocumentPrefix = 'INV' | 'TXN' | 'REC' | 'REF' | 'EMP' | 'SAL' | 'MEM';
 
 /**
  * Atomically allocates the next sequential document number for a gym & year
@@ -37,6 +37,8 @@ export async function generateNextDocumentNumber(
     baseline = await tx.staff.count({ where: { gymId } });
   } else if (docType === 'SAL') {
     baseline = await tx.staffSalaryPayment.count({ where: { gymId } });
+  } else if (docType === 'MEM') {
+    baseline = await tx.member.count({ where: { gymId } });
   }
 
   const inserted = await tx.$queryRaw<Array<{ last_value: number }>>`

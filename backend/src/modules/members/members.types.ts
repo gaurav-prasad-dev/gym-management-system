@@ -1,62 +1,64 @@
 export interface CreateMemberInput {
   firstName: string;
   lastName: string;
-  profileImage?: string;
-  gender?: string;
-  dateOfBirth?: string; // YYYY-MM-DD
-  occupation?: string;
+  profileImage?: string | null;
+  gender?: string | null;
+  dateOfBirth?: string | null; // YYYY-MM-DD
+  joiningDate?: string | null; // YYYY-MM-DD
+  occupation?: string | null;
   phone: string;
-  alternatePhone?: string;
-  email?: string;
-  address?: string;
-  city?: string;
-  state?: string;
-  pincode?: string;
-  emergencyContactName?: string;
-  emergencyContactRelation?: string;
-  emergencyContactPhone?: string;
-  source?: string;
-  notes?: string;
-  bloodGroup?: string;
-  height?: string;
-  weight?: string;
-  fitnessGoal?: string;
-  medicalConditions?: string;
-  injuries?: string;
-  allergies?: string;
-  fitnessExperience?: string;
-  referredBy?: string;
+  alternatePhone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactRelation?: string | null;
+  emergencyContactPhone?: string | null;
+  source?: string | null;
+  notes?: string | null;
+  bloodGroup?: string | null;
+  height?: string | null;
+  weight?: string | null;
+  fitnessGoal?: string | null;
+  medicalConditions?: string | null;
+  injuries?: string | null;
+  allergies?: string | null;
+  fitnessExperience?: string | null;
+  referredBy?: string | null;
   tags?: string[];
 }
 
 export interface UpdateMemberInput {
   firstName?: string;
   lastName?: string;
-  profileImage?: string;
-  gender?: string;
-  dateOfBirth?: string;
-  occupation?: string;
+  profileImage?: string | null;
+  gender?: string | null;
+  dateOfBirth?: string | null;
+  joiningDate?: string | null;
+  occupation?: string | null;
   phone?: string;
-  alternatePhone?: string;
-  email?: string;
-  address?: string;
-  city?: string;
-  state?: string;
-  pincode?: string;
-  emergencyContactName?: string;
-  emergencyContactRelation?: string;
-  emergencyContactPhone?: string;
-  source?: string;
-  notes?: string;
-  bloodGroup?: string;
-  height?: string;
-  weight?: string;
-  fitnessGoal?: string;
-  medicalConditions?: string;
-  injuries?: string;
-  allergies?: string;
-  fitnessExperience?: string;
-  referredBy?: string;
+  alternatePhone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactRelation?: string | null;
+  emergencyContactPhone?: string | null;
+  source?: string | null;
+  notes?: string | null;
+  bloodGroup?: string | null;
+  height?: string | null;
+  weight?: string | null;
+  fitnessGoal?: string | null;
+  medicalConditions?: string | null;
+  injuries?: string | null;
+  allergies?: string | null;
+  fitnessExperience?: string | null;
+  referredBy?: string | null;
   tags?: string[];
 }
 
@@ -100,5 +102,8 @@ export interface MemberStatsResponse {
   totalMembers: number;
   activeMembers: number;
   inactiveMembers: number;
+  frozenMembers: number;
+  expiredMembers: number;
+  archivedMembers: number;
   newThisMonth: number;
 }

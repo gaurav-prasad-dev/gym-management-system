@@ -3,6 +3,10 @@ import React from 'react';
 export type StatusVariant =
   | 'active'
   | 'inactive'
+  | 'frozen'
+  | 'expired'
+  | 'upcoming'
+  | 'none'
   | 'archived'
   | 'pending'
   | 'booked'
@@ -51,6 +55,7 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, variant, class
     bgColor = 'bg-amber-50/80 border-amber-200/60';
   } else if (
     normalized === 'archived' ||
+    normalized === 'expired' ||
     normalized === 'refunded' ||
     normalized === 'overdue' ||
     normalized === 'failed' ||
@@ -60,10 +65,19 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, variant, class
     dotColor = 'bg-rose-500';
     textColor = 'text-rose-700';
     bgColor = 'bg-rose-50/80 border-rose-200/60';
-  } else if (normalized === 'booked' || normalized === 'issued') {
+  } else if (
+    normalized === 'frozen' ||
+    normalized === 'upcoming' ||
+    normalized === 'booked' ||
+    normalized === 'issued'
+  ) {
     dotColor = 'bg-sky-500';
     textColor = 'text-sky-700';
     bgColor = 'bg-sky-50/80 border-sky-200/60';
+  } else if (normalized === 'none') {
+    dotColor = 'bg-slate-400';
+    textColor = 'text-slate-600';
+    bgColor = 'bg-slate-100/80 border-slate-200/80';
   }
 
   const label = status.replace(/_/g, ' ');

@@ -6,6 +6,7 @@ import {
   TextInput,
   SelectInput,
   TextAreaInput,
+  FileUploadDropzone,
 } from '../../components/common/FormFields';
 import {
   User,
@@ -16,6 +17,7 @@ import {
   AlertCircle,
   CheckCircle2,
   HeartPulse,
+  X,
 } from 'lucide-react';
 
 interface EditMemberPageProps {
@@ -45,6 +47,8 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
 
   const [formData, setFormData] = useState({
     memberCode: '',
+    joiningDate: '',
+    profileImage: '',
     firstName: '',
     lastName: '',
     gender: 'male',
@@ -90,6 +94,12 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
             const m = json.data;
             setFormData({
               memberCode: m.memberCode || '',
+              joiningDate: m.joiningDate
+                ? String(m.joiningDate).slice(0, 10)
+                : m.createdAt
+                ? String(m.createdAt).slice(0, 10)
+                : '',
+              profileImage: m.profileImage || '',
               firstName: m.firstName || '',
               lastName: m.lastName || '',
               gender: m.gender || 'male',
@@ -140,6 +150,24 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
     }
   };
 
+  const handlePhotoSelect = (file: File) => {
+    if (file.size > 1024 * 1024) {
+      setErrors((prev) => ({
+        ...prev,
+        profileImage: 'Profile photo must be under 1MB',
+      }));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setFormData((prev) => ({ ...prev, profileImage: reader.result as string }));
+        setErrors((prev) => ({ ...prev, profileImage: '' }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const validate = () => {
     const newErrors: Record<string, string> = {};
     if (!formData.firstName.trim()) newErrors.firstName = 'First name is required';
@@ -148,6 +176,9 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
       newErrors.phone = 'Mobile number is required';
     } else if (!/^[0-9+ -]{7,20}$/.test(formData.phone.trim())) {
       newErrors.phone = 'Invalid mobile number format';
+    }
+    if (formData.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+      newErrors.email = 'Invalid email address';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -169,6 +200,8 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
         : [];
 
       const payload = {
+        joiningDate: formData.joiningDate || undefined,
+        profileImage: formData.profileImage || null,
         firstName: formData.firstName.trim(),
         lastName: formData.lastName.trim(),
         gender: formData.gender,
@@ -279,6 +312,13 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
       {/* Section 1: Personal Information */}
       <FormSection icon={<User className="w-4 h-4 text-[#346CB0]" />} title="1. Personal Information">
         <TextInput
+          label="Joining Date"
+          name="joiningDate"
+          type="date"
+          value={formData.joiningDate}
+          onChange={handleChange}
+        />
+        <TextInput
           label="First Name"
           name="firstName"
           required
@@ -358,6 +398,7 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
           type="email"
           value={formData.email}
           onChange={handleChange}
+          error={errors.email}
         />
         <TextInput
           label="Residential Address"
@@ -509,6 +550,38 @@ export const EditMemberPage: React.FC<EditMemberPageProps> = ({
           onChange={handleChange}
           className="sm:col-span-2"
         />
+        {formData.profileImage && (
+          <div className="col-span-full flex items-center space-x-4 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <img
+              src={formData.profileImage}
+              alt="Member profile"
+              className="w-16 h-16 rounded-2xl object-cover border border-slate-200"
+            />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-[#1E293B]">Current Profile Photo</p>
+              <p className="text-[11px] text-slate-500">Click below to replace or remove</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormData((prev) => ({ ...prev, profileImage: '' }))}
+              className="inline-flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-xs font-bold text-slate-600 transition-colors cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Remove</span>
+            </button>
+          </div>
+        )}
+        <FileUploadDropzone
+          label="Member Profile Photo (Optional)"
+          title={formData.profileImage ? 'Photo loaded — click to replace' : 'Upload Member Profile Photo'}
+          subtitle="PNG or JPG (Max 1MB)"
+          onFileSelect={handlePhotoSelect}
+        />
+        {errors.profileImage && (
+          <p className="text-[11px] text-rose-500 font-semibold col-span-full">
+            {errors.profileImage}
+          </p>
+        )}
       </FormSection>
     </form>
   );

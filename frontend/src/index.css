@@ -4,8 +4,8 @@
 
 @layer base {
   body {
-    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    color: #303943;
+    font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #0F172A;
     background-color: #F7F9FC;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

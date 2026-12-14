@@ -61,6 +61,7 @@ async function run() {
         gender: 'male',
         dateOfBirth: '1996-05-15',
         occupation: 'Software Engineer',
+        joiningDate: '2026-12-01',
         address: '102 Royal Palm Residency, Scheme 54',
         city: 'Indore',
         state: 'Madhya Pradesh',
@@ -177,6 +178,36 @@ async function run() {
     }
     console.log(`✓ Member successfully soft-archived at ${archiveJson.data.archivedAt}`);
 
+    // 10b. Restore Member
+    console.log('\n10b. Testing PATCH /api/v1/members/:id/restore...');
+    const restoreRes = await fetch(`${baseUrl}/api/v1/members/${testMemberId}/restore`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const restoreJson: any = await restoreRes.json();
+    if (!restoreJson.success || restoreJson.data.status !== 'active') {
+      throw new Error(`Failed to restore member: ${JSON.stringify(restoreJson)}`);
+    }
+    console.log('✓ Member restored successfully');
+
+    // 10c. Verify joiningDate persisted
+    if (!detailJson.data.joiningDate || !String(detailJson.data.joiningDate).startsWith('2026-12-01')) {
+      throw new Error(`Expected joiningDate 2026-12-01, got: ${detailJson.data.joiningDate}`);
+    }
+    console.log(`✓ Joining date verified: ${detailJson.data.joiningDate}`);
+
+    // 10d. Verify Delete Member endpoint
+    console.log('\n10d. Testing DELETE /api/v1/members/:id...');
+    const delRes = await fetch(`${baseUrl}/api/v1/members/${testMemberId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const delJson: any = await delRes.json();
+    if (!delJson.success || !delJson.data?.deleted) {
+      throw new Error(`Failed to delete member: ${JSON.stringify(delJson)}`);
+    }
+    console.log('✓ Member deleted permanently via API');
+
     // 11. Verify Audit Logs
     console.log('\n11. Verifying Audit Logs for Member Operations...');
     const auditLogs = await prisma.auditLog.findMany({
@@ -187,6 +218,10 @@ async function run() {
     for (const l of auditLogs) {
       console.log(`   - Action: ${l.action} | Time: ${l.createdAt.toISOString()}`);
     }
+
+    // Cleanup remaining audit logs
+    await prisma.auditLog.deleteMany({ where: { entityId: testMemberId } });
+    testMemberId = '';
 
     console.log('\n======================================================');
     console.log('✓ ALL MEMBER BACKEND APIS PASSED 100%!');

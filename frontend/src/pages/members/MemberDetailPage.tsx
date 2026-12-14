@@ -56,6 +56,7 @@ interface FreezePeriod {
   actualEndDate?: string | null;
   reason?: string | null;
   status: string;
+  joiningDate?: string | null;
   createdAt: string;
 }
 
@@ -176,6 +177,7 @@ interface MemberData {
   referredBy?: string | null;
   tags?: string[];
   status: string;
+  joiningDate?: string | null;
   createdAt: string;
   updatedAt: string;
   gym?: GymBranch | null;
@@ -650,9 +652,17 @@ export const MemberDetailPage: React.FC = () => {
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
             {/* Identity line */}
             <div className="flex items-center space-x-4">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#303943] to-[#1E293B] text-white flex items-center justify-center font-extrabold text-xl shadow-sm border border-slate-300/40">
-                {initials}
-              </div>
+              {member.profileImage ? (
+                <img
+                  src={member.profileImage}
+                  alt={member.fullName}
+                  className="w-14 h-14 rounded-2xl object-cover shadow-sm border border-slate-300/40"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#303943] to-[#1E293B] text-white flex items-center justify-center font-extrabold text-xl shadow-sm border border-slate-300/40">
+                  {initials}
+                </div>
+              )}
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-xl font-bold text-[#303943] tracking-tight">{member.fullName}</h1>
@@ -668,7 +678,7 @@ export const MemberDetailPage: React.FC = () => {
                   </span>
                   <span className="flex items-center space-x-1">
                     <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Joined: {new Date(member.createdAt).toLocaleDateString('en-GB')}</span>
+                    <span>Joined: {new Date(member.joiningDate || member.createdAt).toLocaleDateString('en-GB')}</span>
                   </span>
                 </div>
               </div>
@@ -715,9 +725,17 @@ export const MemberDetailPage: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-5">
             {/* Avatar & Quick Badges */}
             <div className="flex flex-col items-center text-center space-y-3 pb-4 border-b border-slate-100">
-              <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-[#1E293B] to-[#346CB0] text-white flex items-center justify-center font-extrabold text-2xl shadow-md border-2 border-white">
-                {initials}
-              </div>
+              {member.profileImage ? (
+                <img
+                  src={member.profileImage}
+                  alt={member.fullName}
+                  className="w-20 h-20 rounded-3xl object-cover shadow-md border-2 border-white"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-3xl bg-gradient-to-tr from-[#1E293B] to-[#346CB0] text-white flex items-center justify-center font-extrabold text-2xl shadow-md border-2 border-white">
+                  {initials}
+                </div>
+              )}
               <div>
                 <h2 className="text-lg font-bold text-[#303943]">{member.fullName}</h2>
                 <div className="flex items-center justify-center space-x-2 mt-1">
@@ -799,7 +817,7 @@ export const MemberDetailPage: React.FC = () => {
                   <Calendar className="w-3.5 h-3.5 text-slate-400" />
                   <span>Joined Date:</span>
                 </span>
-                <span className="font-semibold text-slate-700">{new Date(member.createdAt).toLocaleDateString('en-GB')}</span>
+                <span className="font-semibold text-slate-700">{new Date(member.joiningDate || member.createdAt).toLocaleDateString('en-GB')}</span>
               </div>
 
               <div className="flex items-center justify-between py-1">
@@ -983,7 +1001,7 @@ export const MemberDetailPage: React.FC = () => {
                   </div>
                   <div className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50">
                     <span className="block text-[11px] font-semibold text-[#84909D]">Joining Date</span>
-                    <span className="text-xs font-bold text-[#303943]">{new Date(member.createdAt).toLocaleDateString('en-GB')}</span>
+                    <span className="text-xs font-bold text-[#303943]">{new Date(member.joiningDate || member.createdAt).toLocaleDateString('en-GB')}</span>
                   </div>
                 </div>
               </div>

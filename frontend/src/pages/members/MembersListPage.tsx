@@ -1,10 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataTable, ColumnDef, StatPill } from '../../components/common/DataTable';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { ConfirmationModal } from '../../components/common/ConfirmationModal';
-import { Breadcrumbs } from '../../components/common/Breadcrumbs';
-import { MapPin, Eye, Edit2, Archive, PowerOff, CheckCircle2, Dumbbell } from 'lucide-react';
+import {
+  MapPin,
+  Eye,
+  SquarePen,
+  Archive,
+  PowerOff,
+  CheckCircle2,
+  CreditCard,
+  Trash2,
+  RotateCcw,
+  AlertCircle,
+  FileText,
+  Calendar,
+  User,
+  Phone,
+  CalendarClock,
+  Snowflake,
+  AlertTriangle,
+  PauseCircle,
+  MoreVertical,
+  ShieldCheck,
+} from 'lucide-react';
 
 export interface MemberRecord {
   id: string;
@@ -12,6 +32,7 @@ export interface MemberRecord {
   firstName: string;
   lastName: string;
   fullName: string;
+  profileImage?: string | null;
   phone: string;
   alternatePhone?: string | null;
   email?: string | null;
@@ -19,10 +40,20 @@ export interface MemberRecord {
   city?: string | null;
   state?: string | null;
   status: string;
+  membershipStatus?: string;
+  currentMembership?: {
+    id: string;
+    planNameSnapshot: string;
+    status: string;
+    startDate: string;
+    endDate: string;
+  } | null;
   source?: string | null;
   occupation?: string | null;
+  joiningDate?: string | null;
   createdAt: string;
   memberships?: {
+    id: string;
     planNameSnapshot: string;
     status: string;
     startDate: string;
@@ -34,6 +65,9 @@ interface MemberStats {
   totalMembers: number;
   activeMembers: number;
   inactiveMembers: number;
+  frozenMembers: number;
+  expiredMembers: number;
+  archivedMembers: number;
   newThisMonth: number;
 }
 
@@ -42,6 +76,9 @@ export interface MembersListPageProps {
   onNavigateDetail?: (id: string) => void;
   onNavigateEdit?: (id: string) => void;
 }
+
+type StatusFilterKey = 'all' | 'active' | 'frozen' | 'expired' | 'inactive' | 'archived';
+type ActivityPreset = 'all' | 'today' | '7d' | 'month' | 'custom';
 
 export const MembersListPage: React.FC<MembersListPageProps> = ({
   onNavigateAdd,
@@ -70,8 +107,15 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     totalMembers: 0,
     activeMembers: 0,
     inactiveMembers: 0,
+    frozenMembers: 0,
+    expiredMembers: 0,
+    archivedMembers: 0,
     newThisMonth: 0,
   });
+  const [statusTab, setStatusTab] = useState<StatusFilterKey>('all');
+  const [activityPreset, setActivityPreset] = useState<ActivityPreset>('all');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
@@ -82,16 +126,30 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
   const [sortBy, setSortBy] = useState<string>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   // Modal State
   const [activeModalMember, setActiveModalMember] = useState<{
     id: string;
     name: string;
-    action: 'activate' | 'deactivate' | 'archive';
+    action: 'activate' | 'deactivate' | 'archive' | 'restore' | 'delete';
   } | null>(null);
   const [modalLoading, setModalLoading] = useState<boolean>(false);
 
-  // Fetch Stats
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuId(null);
+      }
+    };
+    if (openMenuId) {
+      document.addEventListener('mousedown', handleOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openMenuId]);
+
   const fetchStats = async () => {
     try {
       const res = await fetch('/api/v1/members/stats');
@@ -106,7 +164,6 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     }
   };
 
-  // Fetch Members
   const fetchMembers = async () => {
     setIsLoading(true);
     try {
@@ -118,8 +175,14 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
       });
 
       if (search.trim()) params.append('search', search.trim());
-      if (columnFilters.status) params.append('status', columnFilters.status);
+      const effectiveStatus =
+        columnFilters.membershipStatus ||
+        columnFilters.status ||
+        (statusTab !== 'all' ? statusTab : '');
+      if (effectiveStatus) params.append('status', effectiveStatus);
       if (columnFilters.city) params.append('city', columnFilters.city);
+      if (startDate) params.append('startDate', startDate);
+      if (endDate) params.append('endDate', endDate);
 
       const res = await fetch(`/api/v1/members?${params.toString()}`);
       if (res.ok) {
@@ -145,7 +208,37 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
 
   useEffect(() => {
     fetchMembers();
-  }, [page, limit, search, columnFilters, sortBy, sortOrder]);
+  }, [page, limit, search, columnFilters, sortBy, sortOrder, statusTab, startDate, endDate]);
+
+  const applyActivityPreset = (preset: ActivityPreset) => {
+    setActivityPreset(preset);
+    const today = new Date();
+    const toIso = (d: Date) => d.toISOString().slice(0, 10);
+
+    if (preset === 'all') {
+      setStartDate('');
+      setEndDate('');
+    } else if (preset === 'today') {
+      const s = toIso(today);
+      setStartDate(s);
+      setEndDate(s);
+    } else if (preset === '7d') {
+      const prev = new Date(today);
+      prev.setDate(today.getDate() - 7);
+      setStartDate(toIso(prev));
+      setEndDate(toIso(today));
+    } else if (preset === 'month') {
+      const first = new Date(today.getFullYear(), today.getMonth(), 1);
+      setStartDate(toIso(first));
+      setEndDate(toIso(today));
+    }
+    setPage(1);
+  };
+
+  const toggleStatusPill = (key: StatusFilterKey) => {
+    setStatusTab((prev) => (prev === key ? 'all' : key));
+    setPage(1);
+  };
 
   const handleSort = (key: string) => {
     if (sortBy === key) {
@@ -164,41 +257,63 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
   const handleConfirmAction = async () => {
     if (!activeModalMember) return;
     setModalLoading(true);
+    setActionError(null);
     try {
       let endpoint = '';
+      let method: 'PATCH' | 'DELETE' = 'PATCH';
       if (activeModalMember.action === 'activate') {
         endpoint = `/api/v1/members/${activeModalMember.id}/activate`;
       } else if (activeModalMember.action === 'deactivate') {
         endpoint = `/api/v1/members/${activeModalMember.id}/deactivate`;
       } else if (activeModalMember.action === 'archive') {
         endpoint = `/api/v1/members/${activeModalMember.id}/archive`;
+      } else if (activeModalMember.action === 'restore') {
+        endpoint = `/api/v1/members/${activeModalMember.id}/restore`;
+      } else if (activeModalMember.action === 'delete') {
+        endpoint = `/api/v1/members/${activeModalMember.id}`;
+        method = 'DELETE';
       }
 
-      const res = await fetch(endpoint, { method: 'PATCH' });
-      if (res.ok) {
+      const res = await fetch(endpoint, { method });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        setActionError(json.message || `Failed to ${activeModalMember.action} member`);
         setActiveModalMember(null);
-        await Promise.all([fetchMembers(), fetchStats()]);
+        return;
       }
-    } catch (err) {
-      console.error('Error performing member action:', err);
+      setActiveModalMember(null);
+      await Promise.all([fetchMembers(), fetchStats()]);
+    } catch (err: any) {
+      setActionError(err?.message || 'Error performing member action');
+      setActiveModalMember(null);
     } finally {
       setModalLoading(false);
     }
   };
 
-  // Export to CSV
   const handleExport = () => {
     if (members.length === 0) return;
-    const headers = ['Member Code', 'Full Name', 'Phone', 'City', 'Status', 'Registered At'];
+    const headers = [
+      'Member Code',
+      'Full Name',
+      'Phone',
+      'City',
+      'Account Status',
+      'Membership Status',
+      'Joining Date',
+    ];
     const rows = members.map((m) => [
       m.memberCode,
       `"${m.fullName}"`,
       m.phone,
       `"${m.city || ''}"`,
       m.status,
-      new Date(m.createdAt).toLocaleDateString('en-GB'),
+      m.membershipStatus || 'none',
+      new Date(m.joiningDate || m.createdAt).toLocaleDateString('en-GB'),
     ]);
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const csvContent =
+      'data:text/csv;charset=utf-8,' +
+      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
@@ -208,21 +323,51 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     document.body.removeChild(link);
   };
 
-  // Stat Pills matching image.png top-right counters
+  // Header status pills styled like onefincorp ERP (clickable to filter!)
   const statPills: StatPill[] = [
-    { label: 'Active', count: stats.activeMembers, color: 'green' },
-    { label: 'Inactive', count: stats.inactiveMembers, color: 'amber' },
-    { label: 'New This Month', count: stats.newThisMonth, color: 'sky' },
+    {
+      label: 'Active',
+      count: stats.activeMembers,
+      color: 'green',
+      icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+      active: statusTab === 'active',
+      onClick: () => toggleStatusPill('active'),
+    },
+    {
+      label: 'Frozen',
+      count: stats.frozenMembers,
+      color: 'sky',
+      icon: <Snowflake className="w-3.5 h-3.5" />,
+      active: statusTab === 'frozen',
+      onClick: () => toggleStatusPill('frozen'),
+    },
+    {
+      label: 'Expired',
+      count: stats.expiredMembers,
+      color: 'rose',
+      icon: <AlertTriangle className="w-3.5 h-3.5" />,
+      active: statusTab === 'expired',
+      onClick: () => toggleStatusPill('expired'),
+    },
+    {
+      label: 'Inactive',
+      count: stats.inactiveMembers,
+      color: 'amber',
+      icon: <PauseCircle className="w-3.5 h-3.5" />,
+      active: statusTab === 'inactive',
+      onClick: () => toggleStatusPill('inactive'),
+    },
   ];
 
-  // Table Columns matching image.png structure
+  // Table Columns with reference ERP header icons
   const columns: ColumnDef<MemberRecord>[] = [
     {
       key: 'srNo',
       label: 'Sr No',
-      width: 'w-16 text-center',
+      width: 'w-14 text-center',
+      hideable: false,
       render: (_row, idx) => (
-        <span className="text-[#84909D] font-semibold">
+        <span className="text-[#64748B] font-medium tabular-nums">
           {(page - 1) * limit + idx + 1}
         </span>
       ),
@@ -230,13 +375,15 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     {
       key: 'memberCode',
       label: 'Member ID',
+      headerIcon: <FileText className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: true,
       filterable: true,
       filterPlaceholder: 'ID...',
       render: (row) => (
         <button
+          type="button"
           onClick={() => handleDetail(row.id)}
-          className="font-bold text-[#2563EB] hover:underline hover:text-[#1D4ED8] text-left transition-colors cursor-pointer"
+          className="font-semibold font-mono text-[#2563EB] hover:underline hover:text-[#1D4ED8] text-left transition-colors cursor-pointer"
         >
           {row.memberCode}
         </button>
@@ -245,20 +392,27 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     {
       key: 'status',
       label: 'Member Status',
+      headerIcon: <CheckCircle2 className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: true,
       filterable: true,
-      filterPlaceholder: 'Status...',
+      filterPlaceholder: 'All Status',
+      filterOptions: [
+        { label: 'Active', value: 'active' },
+        { label: 'Inactive', value: 'inactive' },
+        { label: 'Archived', value: 'archived' },
+      ],
       render: (row) => <StatusBadge status={row.status} />,
     },
     {
-      key: 'createdAt',
-      label: 'Reg Date',
+      key: 'joiningDate',
+      label: 'Joining Date',
+      headerIcon: <Calendar className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: true,
       filterable: false,
       render: (row) => {
-        const d = new Date(row.createdAt);
+        const d = new Date(row.joiningDate || row.createdAt);
         return (
-          <span className="text-slate-600 font-medium">
+          <span className="font-mono text-xs text-[#0F172A] font-medium tabular-nums">
             {d.toLocaleDateString('en-GB')}
           </span>
         );
@@ -266,30 +420,38 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     },
     {
       key: 'fullName',
-      label: 'Customer Name & City',
+      label: 'Member Name & City',
+      headerIcon: <User className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: true,
       filterable: true,
-      filterPlaceholder: 'Customer...',
+      filterPlaceholder: 'Member...',
       render: (row) => {
         const initials = `${row.firstName?.[0] || ''}${row.lastName?.[0] || ''}`.toUpperCase();
         return (
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 rounded-full bg-[#1E293B] text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-xs">
-              {initials || 'M'}
-            </div>
-            <div>
+          <div className="flex items-center space-x-2.5 min-w-[180px]">
+            {row.profileImage ? (
+              <img
+                src={row.profileImage}
+                alt={row.fullName}
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-[#E2E8F0]"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-full bg-[#0F172A] text-white flex items-center justify-center font-semibold text-[11px] shrink-0">
+                {initials || 'M'}
+              </div>
+            )}
+            <div className="min-w-0">
               <button
+                type="button"
                 onClick={() => handleDetail(row.id)}
-                className="font-bold text-[#1E293B] hover:text-[#2563EB] text-left block leading-tight cursor-pointer"
+                className="font-semibold text-[#0F172A] hover:text-[#2563EB] text-left block leading-tight truncate cursor-pointer"
               >
                 {row.fullName}
               </button>
-              {row.city && (
-                <div className="flex items-center space-x-1 text-[11px] text-[#64748B] mt-0.5">
-                  <MapPin className="w-3 h-3 text-slate-400" />
-                  <span>{row.city}</span>
-                </div>
-              )}
+              <div className="flex items-center space-x-1 text-[11px] text-[#64748B] mt-0.5">
+                <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="truncate">{row.city || '-'}</span>
+              </div>
             </div>
           </div>
         );
@@ -298,24 +460,29 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
     {
       key: 'phone',
       label: 'Mobile No',
+      headerIcon: <Phone className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: true,
       filterable: true,
       filterPlaceholder: 'Mobile...',
       render: (row) => (
-        <span className="font-mono text-slate-700 font-medium">{row.phone}</span>
+        <span className="font-mono text-xs text-[#334155] font-medium tabular-nums">
+          {row.phone}
+        </span>
       ),
     },
     {
       key: 'currentMembership',
-      label: 'Current Membership',
+      label: 'Membership Plan',
+      headerIcon: <CreditCard className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: false,
       filterable: false,
       render: (row) => {
-        const mem = row.memberships?.[0];
+        const mem = row.currentMembership || row.memberships?.[0];
         return (
           <button
+            type="button"
             onClick={() => handleDetail(row.id)}
-            className="font-semibold text-[#346CB0] hover:underline text-left cursor-pointer"
+            className="font-medium text-[#2563EB] hover:underline text-left cursor-pointer whitespace-nowrap"
             title="View or assign membership"
           >
             {mem ? mem.planNameSnapshot : '+ Assign Plan'}
@@ -324,17 +491,44 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
       },
     },
     {
+      key: 'membershipStatus',
+      label: 'Plan Status',
+      headerIcon: <ShieldCheck className="w-3.5 h-3.5 text-[#64748B]" />,
+      sortable: false,
+      filterable: true,
+      filterPlaceholder: 'All Plans',
+      filterOptions: [
+        { label: 'Active', value: 'active' },
+        { label: 'Frozen', value: 'frozen' },
+        { label: 'Expired', value: 'expired' },
+      ],
+      render: (row) => {
+        const mem = row.currentMembership || row.memberships?.[0];
+        const mStatus = row.membershipStatus || mem?.status || 'none';
+        return <StatusBadge status={mStatus === 'none' ? 'No Plan' : mStatus} variant={mStatus === 'none' ? 'none' : undefined} />;
+      },
+    },
+    {
       key: 'expiryDate',
       label: 'Expiry Date',
+      headerIcon: <CalendarClock className="w-3.5 h-3.5 text-[#64748B]" />,
       sortable: false,
       filterable: false,
       render: (row) => {
-        const mem = row.memberships?.[0];
-        if (!mem?.endDate) return <span className="text-slate-400">—</span>;
+        const mem = row.currentMembership || row.memberships?.[0];
+        if (!mem?.endDate) return <span className="text-slate-400">-</span>;
         const end = new Date(mem.endDate);
-        const isExpired = end < new Date();
+        const isExpired = row.membershipStatus === 'expired' || end < new Date();
         return (
-          <span className={`font-mono text-xs ${isExpired ? 'text-rose-600 font-semibold' : 'text-slate-600'}`}>
+          <span
+            className={`font-mono text-xs tabular-nums ${
+              row.membershipStatus === 'frozen'
+                ? 'text-sky-600 font-semibold'
+                : isExpired
+                ? 'text-rose-600 font-semibold'
+                : 'text-[#334155]'
+            }`}
+          >
             {end.toLocaleDateString('en-GB')}
           </span>
         );
@@ -344,88 +538,263 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
       key: 'actions',
       label: 'Actions',
       width: 'w-32 text-right',
-      render: (row) => (
-        <div className="flex items-center justify-end space-x-1.5">
-          <button
-            onClick={() => handleDetail(row.id)}
-            title="Assign Membership / View Details"
-            className="p-1.5 rounded-lg text-[#346CB0] hover:bg-blue-50 transition-colors cursor-pointer"
-          >
-            <Dumbbell className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => handleDetail(row.id)}
-            title="View Details"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] hover:bg-blue-50 transition-colors cursor-pointer"
-          >
-            <Eye className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => handleEdit(row.id)}
-            title="Edit Member"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#346CB0] hover:bg-slate-100 transition-colors cursor-pointer"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
-          {row.status === 'active' ? (
+      hideable: false,
+      render: (row) => {
+        const isMenuOpen = openMenuId === row.id;
+        return (
+          <div className="flex items-center justify-end space-x-1 relative">
             <button
-              onClick={() =>
-                setActiveModalMember({
-                  id: row.id,
-                  name: row.fullName,
-                  action: 'deactivate',
-                })
-              }
-              title="Deactivate"
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-amber-600 hover:bg-amber-50 transition-colors cursor-pointer"
+              type="button"
+              onClick={() => handleDetail(row.id)}
+              title="View Profile"
+              className="w-7 h-7 rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:text-[#2563EB] hover:border-[#BFDBFE] hover:bg-[#EFF6FF] inline-flex items-center justify-center transition-colors cursor-pointer"
             >
-              <PowerOff className="w-4 h-4" />
+              <Eye className="w-3.5 h-3.5" />
             </button>
-          ) : (
             <button
-              onClick={() =>
-                setActiveModalMember({
-                  id: row.id,
-                  name: row.fullName,
-                  action: 'activate',
-                })
-              }
-              title="Activate"
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer"
+              type="button"
+              onClick={() => handleEdit(row.id)}
+              title="Edit Member"
+              className="w-7 h-7 rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A] hover:border-slate-300 hover:bg-slate-50 inline-flex items-center justify-center transition-colors cursor-pointer"
             >
-              <CheckCircle2 className="w-4 h-4" />
+              <SquarePen className="w-3.5 h-3.5" />
             </button>
-          )}
-          <button
-            onClick={() =>
-              setActiveModalMember({
-                id: row.id,
-                name: row.fullName,
-                action: 'archive',
-              })
-            }
-            title="Archive"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-          >
-            <Archive className="w-4 h-4" />
-          </button>
-        </div>
-      ),
+            <button
+              type="button"
+              onClick={() =>
+                setOpenMenuId((prev) => (prev === row.id ? null : row.id))
+              }
+              title="More Actions"
+              className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                isMenuOpen
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#E2E8F0] bg-white text-[#475569] hover:bg-slate-50'
+              }`}
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+            </button>
+
+            {isMenuOpen && (
+              <div
+                ref={menuContainerRef}
+                className="absolute right-0 top-8 z-30 w-44 rounded-xl bg-white border border-[#E2E8F0] shadow-lg py-1.5 text-left"
+              >
+                {row.status === 'archived' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      setActiveModalMember({
+                        id: row.id,
+                        name: row.fullName,
+                        action: 'restore',
+                      });
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 flex items-center space-x-2 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restore Member</span>
+                  </button>
+                ) : row.status === 'active' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      setActiveModalMember({
+                        id: row.id,
+                        name: row.fullName,
+                        action: 'deactivate',
+                      });
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 flex items-center space-x-2 cursor-pointer"
+                  >
+                    <PowerOff className="w-3.5 h-3.5" />
+                    <span>Deactivate</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      setActiveModalMember({
+                        id: row.id,
+                        name: row.fullName,
+                        action: 'activate',
+                      });
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-50 flex items-center space-x-2 cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Activate</span>
+                  </button>
+                )}
+
+                {row.status !== 'archived' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenuId(null);
+                      setActiveModalMember({
+                        id: row.id,
+                        name: row.fullName,
+                        action: 'archive',
+                      });
+                    }}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-slate-50 flex items-center space-x-2 cursor-pointer"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Archive</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuId(null);
+                    setActiveModalMember({
+                      id: row.id,
+                      name: row.fullName,
+                      action: 'delete',
+                    });
+                  }}
+                  className="w-full px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50 flex items-center space-x-2 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete Permanently</span>
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
   ];
 
-  return (
-    <div>
-      {/* 1. Breadcrumbs */}
-      <Breadcrumbs items={[{ label: 'Members' }]} />
+  const hasActiveActivityFilter =
+    statusTab !== 'all' || activityPreset !== 'all' || Boolean(startDate || endDate);
 
-      {/* 2. Data Table Component */}
+  const activityPanelContent = (
+    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] mr-1">
+          Joining Activity:
+        </span>
+        {(
+          [
+            { key: 'all', label: 'All Time' },
+            { key: 'today', label: 'Joined Today' },
+            { key: '7d', label: 'Last 7 Days' },
+            { key: 'month', label: 'This Month' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => applyActivityPreset(item.key)}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              activityPreset === item.key
+                ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                : 'bg-white text-[#334155] border-[#E2E8F0] hover:bg-slate-50'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+
+        <div className="flex items-center space-x-1.5 ml-1">
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => {
+              setActivityPreset('custom');
+              setStartDate(e.target.value);
+              setPage(1);
+            }}
+            className="px-2 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+          />
+          <span className="text-xs text-[#94A3B8]">to</span>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => {
+              setActivityPreset('custom');
+              setEndDate(e.target.value);
+              setPage(1);
+            }}
+            className="px-2 py-1 bg-white border border-[#E2E8F0] rounded-lg text-xs text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] mr-1">
+          View:
+        </span>
+        {(
+          [
+            { key: 'all', label: `All (${stats.totalMembers})` },
+            { key: 'archived', label: `Archived (${stats.archivedMembers})` },
+          ] as const
+        ).map((v) => (
+          <button
+            key={v.key}
+            type="button"
+            onClick={() => {
+              setStatusTab(v.key);
+              setPage(1);
+            }}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+              statusTab === v.key
+                ? 'bg-[#EEF4FF] text-[#2563EB] border-[#93C5FD]'
+                : 'bg-white text-[#334155] border-[#E2E8F0] hover:bg-slate-50'
+            }`}
+          >
+            {v.label}
+          </button>
+        ))}
+
+        {hasActiveActivityFilter && (
+          <button
+            type="button"
+            onClick={() => {
+              setStatusTab('all');
+              applyActivityPreset('all');
+            }}
+            className="px-2.5 py-1 rounded-lg text-xs font-medium text-rose-600 border border-rose-200 bg-rose-50/70 hover:bg-rose-50 cursor-pointer"
+          >
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      {actionError && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-rose-500 hover:text-rose-700 font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <DataTable
         title="Members"
-        subtitle="Manage gym memberships, member profiles, statuses and renewals"
+        subtitle="Member profiles, active & frozen memberships, renewals, and tracking"
+        inlineHeaderSubtitle={true}
         statPills={statPills}
         primaryAction={{
-          label: "+ New Member",
+          label: 'New Member',
           onClick: handleAdd,
         }}
         totalCountText={`${totalCount} Total Members`}
@@ -437,13 +806,19 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
           setSearch(val);
           setPage(1);
         }}
-        searchPlaceholder="Search booking, customer, phone, ID..."
+        searchPlaceholder="Search member, phone, email, ID..."
         columnFilters={columnFilters}
         onColumnFilterChange={handleColumnFilterChange}
+        onClearFilters={() => {
+          setColumnFilters({});
+          setPage(1);
+        }}
         sortBy={sortBy}
         sortOrder={sortOrder}
         onSort={handleSort}
         onExport={handleExport}
+        activityPanel={activityPanelContent}
+        hasActiveActivityFilter={hasActiveActivityFilter}
         pagination={{
           page,
           limit,
@@ -467,7 +842,6 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
         getRowId={(row) => row.id}
       />
 
-      {/* Status Transition Confirmation Modal */}
       {activeModalMember && (
         <ConfirmationModal
           isOpen={true}
@@ -476,20 +850,32 @@ export const MembersListPage: React.FC<MembersListPageProps> = ({
               ? 'Activate Member'
               : activeModalMember.action === 'deactivate'
               ? 'Deactivate Member'
+              : activeModalMember.action === 'restore'
+              ? 'Restore Member'
+              : activeModalMember.action === 'delete'
+              ? 'Delete Member Permanently'
               : 'Archive Member'
           }
-          message={`Are you sure you want to ${activeModalMember.action} ${activeModalMember.name}? This will update their account status immediately.`}
+          message={
+            activeModalMember.action === 'delete'
+              ? `Are you sure you want to permanently delete ${activeModalMember.name}? Members with membership, invoice, or payment history cannot be permanently deleted and should be archived instead.`
+              : `Are you sure you want to ${activeModalMember.action} ${activeModalMember.name}? This will update their account status immediately.`
+          }
           confirmLabel={
             activeModalMember.action === 'activate'
               ? 'Activate'
               : activeModalMember.action === 'deactivate'
               ? 'Deactivate'
+              : activeModalMember.action === 'restore'
+              ? 'Restore'
+              : activeModalMember.action === 'delete'
+              ? 'Delete Permanently'
               : 'Archive'
           }
           confirmVariant={
-            activeModalMember.action === 'activate'
+            activeModalMember.action === 'activate' || activeModalMember.action === 'restore'
               ? 'primary'
-              : activeModalMember.action === 'archive'
+              : activeModalMember.action === 'archive' || activeModalMember.action === 'delete'
               ? 'danger'
               : 'warning'
           }

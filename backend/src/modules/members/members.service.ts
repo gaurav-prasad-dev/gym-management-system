@@ -4,6 +4,7 @@ import { auditService } from '../audit/audit.service';
 import { invoicesService } from '../invoices/invoices.service';
 import { paymentsService } from '../payments/payments.service';
 import { toCents, fromCents } from '../../utils/money';
+import { generateNextDocumentNumber } from '../../utils/sequences';
 import {
   CreateMemberInput,
   UpdateMemberInput,
@@ -14,14 +15,61 @@ import {
   CreateAttendanceInput,
 } from './members.types';
 
-export class MembersService {
-  private async generateNextMemberCode(gymId: string): Promise<string> {
-    const year = new Date().getFullYear();
-    const count = await prisma.member.count({ where: { gymId } });
-    const sequence = String(count + 1).padStart(4, '0');
-    return `MEM-${year}-${sequence}`;
+function getStartOfTodayUtc(): Date {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+function deriveMembershipSummary(
+  memberships: Array<{
+    id: string;
+    planNameSnapshot: string;
+    status: string;
+    startDate: Date;
+    endDate: Date;
+  }>
+) {
+  if (!memberships || memberships.length === 0) {
+    return {
+      membershipStatus: 'none' as const,
+      currentMembership: null,
+    };
   }
 
+  const today = getStartOfTodayUtc();
+  const activeValid = memberships.find(
+    (m) => m.status === 'active' && new Date(m.endDate) >= today
+  );
+  if (activeValid) {
+    return { membershipStatus: 'active' as const, currentMembership: activeValid };
+  }
+
+  const frozen = memberships.find((m) => m.status === 'frozen');
+  if (frozen) {
+    return { membershipStatus: 'frozen' as const, currentMembership: frozen };
+  }
+
+  const upcoming = memberships.find((m) => m.status === 'upcoming');
+  if (upcoming) {
+    return { membershipStatus: 'upcoming' as const, currentMembership: upcoming };
+  }
+
+  const expiredOrLatest =
+    memberships.find(
+      (m) => m.status === 'expired' || (m.status === 'active' && new Date(m.endDate) < today)
+    ) || memberships[0];
+
+  const isExpired =
+    expiredOrLatest.status === 'expired' ||
+    (expiredOrLatest.status === 'active' && new Date(expiredOrLatest.endDate) < today);
+
+  return {
+    membershipStatus: isExpired ? ('expired' as const) : (expiredOrLatest.status as string),
+    currentMembership: expiredOrLatest,
+  };
+}
+
+export class MembersService {
   private async generateNextMembershipCode(gymId: string): Promise<string> {
     const year = new Date().getFullYear();
     const count = await prisma.memberMembership.count({ where: { gymId } });
@@ -29,19 +77,20 @@ export class MembersService {
     return `MEMB-${year}-${sequence}`;
   }
 
-  private async generateNextReceiptNumber(gymId: string): Promise<string> {
-    const year = new Date().getFullYear();
-    const count = await prisma.payment.count({ where: { gymId } });
-    const sequence = String(count + 1).padStart(4, '0');
-    return `REC-${year}-${sequence}`;
-  }
-
   async getStats(gymId: string): Promise<MemberStatsResponse> {
-    const startOfMonth = new Date();
-    startOfMonth.setDate(1);
-    startOfMonth.setHours(0, 0, 0, 0);
+    const today = getStartOfTodayUtc();
+    const now = new Date();
+    const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-    const [totalMembers, activeMembers, inactiveMembers, newThisMonth] = await Promise.all([
+    const [
+      totalMembers,
+      activeMembers,
+      inactiveMembers,
+      archivedMembers,
+      frozenMembers,
+      expiredMembers,
+      newThisMonth,
+    ] = await Promise.all([
       prisma.member.count({
         where: { gymId, status: { not: 'archived' } },
       }),
@@ -52,7 +101,48 @@ export class MembersService {
         where: { gymId, status: 'inactive' },
       }),
       prisma.member.count({
-        where: { gymId, createdAt: { gte: startOfMonth } },
+        where: { gymId, status: 'archived' },
+      }),
+      prisma.member.count({
+        where: {
+          gymId,
+          status: { not: 'archived' },
+          AND: [
+            { memberships: { some: { status: 'frozen' } } },
+            { memberships: { none: { status: 'active', endDate: { gte: today } } } },
+          ],
+        },
+      }),
+      prisma.member.count({
+        where: {
+          gymId,
+          status: { not: 'archived' },
+          AND: [
+            {
+              memberships: {
+                some: {
+                  OR: [
+                    { status: 'expired' },
+                    { status: 'active', endDate: { lt: today } },
+                  ],
+                },
+              },
+            },
+            {
+              memberships: {
+                none: {
+                  OR: [
+                    { status: 'frozen' },
+                    { status: 'active', endDate: { gte: today } },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      }),
+      prisma.member.count({
+        where: { gymId, status: { not: 'archived' }, joiningDate: { gte: startOfMonth } },
       }),
     ]);
 
@@ -60,6 +150,9 @@ export class MembersService {
       totalMembers,
       activeMembers,
       inactiveMembers,
+      frozenMembers,
+      expiredMembers,
+      archivedMembers,
       newThisMonth,
     };
   }
@@ -68,14 +161,40 @@ export class MembersService {
     const page = Number(query.page) || 1;
     const limit = Number(query.limit) || 10;
     const skip = (page - 1) * limit;
+    const today = getStartOfTodayUtc();
 
     const whereClause: any = {
       gymId,
     };
+    const andConditions: any[] = [];
 
-    if (query.status && query.status !== 'all') {
+    if (query.status === 'active' || query.status === 'inactive' || query.status === 'archived') {
       whereClause.status = query.status;
-    } else if (!query.status) {
+    } else if (query.status === 'frozen') {
+      whereClause.status = { not: 'archived' };
+      andConditions.push(
+        { memberships: { some: { status: 'frozen' } } },
+        { memberships: { none: { status: 'active', endDate: { gte: today } } } }
+      );
+    } else if (query.status === 'expired') {
+      whereClause.status = { not: 'archived' };
+      andConditions.push(
+        {
+          memberships: {
+            some: {
+              OR: [{ status: 'expired' }, { status: 'active', endDate: { lt: today } }],
+            },
+          },
+        },
+        {
+          memberships: {
+            none: {
+              OR: [{ status: 'frozen' }, { status: 'active', endDate: { gte: today } }],
+            },
+          },
+        }
+      );
+    } else {
       whereClause.status = { not: 'archived' };
     }
 
@@ -84,14 +203,12 @@ export class MembersService {
     }
 
     if (query.startDate || query.endDate) {
-      whereClause.createdAt = {};
+      whereClause.joiningDate = {};
       if (query.startDate) {
-        whereClause.createdAt.gte = new Date(query.startDate);
+        whereClause.joiningDate.gte = new Date(query.startDate);
       }
       if (query.endDate) {
-        const end = new Date(query.endDate);
-        end.setHours(23, 59, 59, 999);
-        whereClause.createdAt.lte = end;
+        whereClause.joiningDate.lte = new Date(query.endDate);
       }
     }
 
@@ -106,12 +223,16 @@ export class MembersService {
       ];
     }
 
+    if (andConditions.length > 0) {
+      whereClause.AND = andConditions;
+    }
+
     const orderBy: any = {};
     const sortBy = query.sortBy || 'createdAt';
     const sortOrder = query.sortOrder || 'desc';
     orderBy[sortBy] = sortOrder;
 
-    const [total, items] = await Promise.all([
+    const [total, rawItems] = await Promise.all([
       prisma.member.count({ where: whereClause }),
       prisma.member.findMany({
         where: whereClause,
@@ -120,15 +241,15 @@ export class MembersService {
             select: { id: true, fullName: true },
           },
           memberships: {
-            where: { status: 'active' },
             select: {
+              id: true,
               planNameSnapshot: true,
               status: true,
               startDate: true,
               endDate: true,
             },
-            take: 1,
-            orderBy: { createdAt: 'desc' },
+            take: 5,
+            orderBy: [{ endDate: 'desc' }, { createdAt: 'desc' }],
           },
         },
         orderBy,
@@ -136,6 +257,15 @@ export class MembersService {
         take: limit,
       }),
     ]);
+
+    const items = rawItems.map((m) => {
+      const { membershipStatus, currentMembership } = deriveMembershipSummary(m.memberships);
+      return {
+        ...m,
+        membershipStatus,
+        currentMembership,
+      };
+    });
 
     return {
       items,
@@ -581,10 +711,11 @@ export class MembersService {
       );
     }
 
-    const memberCode = await this.generateNextMemberCode(gymId);
     const fullName = `${input.firstName.trim()} ${input.lastName.trim()}`;
 
     return await prisma.$transaction(async (tx) => {
+      const memberCode = await generateNextDocumentNumber(tx, gymId, 'MEM');
+
       const member = await tx.member.create({
         data: {
           gymId,
@@ -595,6 +726,7 @@ export class MembersService {
           profileImage: input.profileImage || null,
           gender: input.gender || null,
           dateOfBirth: input.dateOfBirth ? new Date(input.dateOfBirth) : null,
+          joiningDate: input.joiningDate ? new Date(input.joiningDate) : new Date(),
           occupation: input.occupation?.trim() || null,
           phone: cleanPhone,
           alternatePhone: input.alternatePhone?.trim() || null,
@@ -619,7 +751,7 @@ export class MembersService {
           referredBy: input.referredBy?.trim() || null,
           tags: input.tags || [],
           status: 'active',
-          createdById: actorUserId,
+          createdById: actorUserId || null,
         },
       });
 
@@ -634,6 +766,7 @@ export class MembersService {
             memberCode: member.memberCode,
             fullName: member.fullName,
             phone: member.phone,
+            joiningDate: member.joiningDate,
             status: member.status,
           },
           ipAddress,
@@ -693,6 +826,7 @@ export class MembersService {
           profileImage: input.profileImage !== undefined ? input.profileImage : undefined,
           gender: input.gender !== undefined ? input.gender : undefined,
           dateOfBirth: input.dateOfBirth ? new Date(input.dateOfBirth) : undefined,
+          joiningDate: input.joiningDate ? new Date(input.joiningDate) : undefined,
           occupation: input.occupation !== undefined ? input.occupation?.trim() || null : undefined,
           phone: input.phone ? input.phone.trim() : undefined,
           alternatePhone:
@@ -835,6 +969,105 @@ export class MembersService {
     });
 
     return updated;
+  }
+
+  async restoreMember(gymId: string, memberId: string, actorUserId: string, ipAddress?: string) {
+    const member = await prisma.member.findFirst({
+      where: { id: memberId, gymId },
+    });
+
+    if (!member) {
+      throw new AppError('Member not found', 404, 'MEMBER_NOT_FOUND');
+    }
+
+    if (member.status !== 'archived') {
+      throw new AppError('Only archived members can be restored', 400, 'MEMBER_NOT_ARCHIVED');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const res = await tx.member.update({
+        where: { id: memberId },
+        data: {
+          status: 'active',
+          archivedAt: null,
+        },
+      });
+
+      await auditService.log(
+        {
+          gymId,
+          userId: actorUserId,
+          action: 'restore_member',
+          entityType: 'member',
+          entityId: memberId,
+          oldValues: { status: member.status, archivedAt: member.archivedAt },
+          newValues: { status: 'active', archivedAt: null },
+          ipAddress,
+        },
+        tx
+      );
+
+      return res;
+    });
+
+    return updated;
+  }
+
+  async deleteMember(gymId: string, memberId: string, actorUserId: string, ipAddress?: string) {
+    const member = await prisma.member.findFirst({
+      where: { id: memberId, gymId },
+      include: {
+        _count: {
+          select: {
+            memberships: true,
+            payments: true,
+            invoices: true,
+          },
+        },
+      },
+    });
+
+    if (!member) {
+      throw new AppError('Member not found', 404, 'MEMBER_NOT_FOUND');
+    }
+
+    if (
+      member._count.memberships > 0 ||
+      member._count.payments > 0 ||
+      member._count.invoices > 0
+    ) {
+      throw new AppError(
+        'Cannot permanently delete a member with membership, invoice, or payment history. Archive the member instead.',
+        409,
+        'MEMBER_HAS_HISTORY'
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.member.delete({
+        where: { id: memberId },
+      });
+
+      await auditService.log(
+        {
+          gymId,
+          userId: actorUserId,
+          action: 'delete_member',
+          entityType: 'member',
+          entityId: memberId,
+          oldValues: {
+            memberCode: member.memberCode,
+            fullName: member.fullName,
+            phone: member.phone,
+            status: member.status,
+          },
+          ipAddress,
+        },
+        tx
+      );
+    });
+
+    return { id: memberId, deleted: true };
   }
 }
 

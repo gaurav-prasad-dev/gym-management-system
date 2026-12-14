@@ -3,11 +3,16 @@ import { z } from 'zod';
 export const createMemberSchema = z.object({
   firstName: z.string().trim().min(1, 'First name is required').max(100),
   lastName: z.string().trim().min(1, 'Last name is required').max(100),
-  profileImage: z.string().optional().nullable(),
+  profileImage: z.string().max(2_000_000, 'Profile image payload is too large').optional().nullable(),
   gender: z.enum(['male', 'female', 'other']).optional().nullable(),
   dateOfBirth: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
+    .optional()
+    .nullable(),
+  joiningDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Joining date must be in YYYY-MM-DD format')
     .optional()
     .nullable(),
   occupation: z.string().trim().max(100).optional().nullable(),
@@ -64,11 +69,11 @@ export const memberListQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(10),
   search: z.string().trim().optional(),
-  status: z.enum(['active', 'inactive', 'archived', 'all']).optional(),
+  status: z.enum(['active', 'inactive', 'frozen', 'expired', 'archived', 'all']).optional(),
   city: z.string().trim().optional(),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  sortBy: z.enum(['fullName', 'memberCode', 'createdAt', 'phone', 'city', 'status']).default('createdAt'),
+  sortBy: z.enum(['fullName', 'memberCode', 'joiningDate', 'createdAt', 'phone', 'city', 'status']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
 
