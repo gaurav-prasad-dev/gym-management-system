@@ -241,6 +241,69 @@ async function run() {
     );
     console.log('✓ 9. Salary history preserved on update');
 
+    // 9b. Record Staff Salary Payouts (Partial + Void)
+    const paySalaryRes = await fetch(
+      `${baseUrl}/api/v1/staff/${withLoginStaffId}/salary-payments`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({
+          payPeriod: '2026-12',
+          paymentDate: '2026-12-08',
+          paymentType: 'salary',
+          bonusAmount: 1000,
+          extraDeduction: 0,
+          paidAmount: 20000,
+          paymentMethod: 'bank_transfer',
+          transactionReference: 'UTR123456789',
+          notes: 'First installment Dec salary',
+        }),
+      }
+    );
+    const paySalaryJson: any = await paySalaryRes.json();
+    assert(
+      paySalaryRes.status === 201 &&
+        paySalaryJson.success &&
+        typeof paySalaryJson.data.paymentCode === 'string' &&
+        paySalaryJson.data.paymentCode.startsWith('SAL-'),
+      `Owner should be able to record salary payout: ${JSON.stringify(paySalaryJson)}`
+    );
+    const createdPaymentId = paySalaryJson.data.id;
+
+    const listPayoutsRes = await fetch(
+      `${baseUrl}/api/v1/staff/${withLoginStaffId}/salary-payments?payPeriod=2026-12`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    const listPayoutsJson: any = await listPayoutsRes.json();
+    assert(
+      listPayoutsRes.ok &&
+        listPayoutsJson.data.length === 1 &&
+        listPayoutsJson.summary.paidCurrentPeriod === 20000 &&
+        listPayoutsJson.summary.currentMonthRemaining === 19000,
+      `Salary payout ledger summary should compute paid & remaining accurately: ${JSON.stringify(listPayoutsJson)}`
+    );
+
+    const voidPayoutRes = await fetch(
+      `${baseUrl}/api/v1/staff/${withLoginStaffId}/salary-payments/${createdPaymentId}/void`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({ reason: 'Test void reversal' }),
+      }
+    );
+    const voidPayoutJson: any = await voidPayoutRes.json();
+    assert(
+      voidPayoutRes.ok && voidPayoutJson.data.status === 'voided',
+      'Voiding salary payment should mark status as voided'
+    );
+    console.log('✓ 9b. Staff salary payout recording, ledger summary & void verified');
+
     // 10. Create a custom role with staff.view + staff.manage_roles (no salary permissions)
     const permsRes = await fetch(`${baseUrl}/api/v1/permissions`, {
       headers: { Authorization: `Bearer ${ownerToken}` },
@@ -308,7 +371,16 @@ async function run() {
       priyaSalaryEndpointRes.status === 403,
       `Expected 403 on salary endpoint for unauthorized staff, got ${priyaSalaryEndpointRes.status}`
     );
-    console.log('✓ 10. Salary protection enforced on details & salary endpoints (403)');
+
+    const priyaPayoutEndpointRes = await fetch(
+      `${baseUrl}/api/v1/staff/${withLoginStaffId}/salary-payments`,
+      { headers: { Authorization: `Bearer ${priyaToken}` } }
+    );
+    assert(
+      priyaPayoutEndpointRes.status === 403,
+      `Expected 403 on salary-payments endpoint for unauthorized staff, got ${priyaPayoutEndpointRes.status}`
+    );
+    console.log('✓ 10. Salary protection enforced on details, salary & salary-payments endpoints (403)');
 
     // 12. Security: Prevent self-privilege escalation & unauthorized Owner role assignment
     const selfEscRes = await fetch(`${baseUrl}/api/v1/staff/${withLoginStaffId}/roles`, {
@@ -410,6 +482,7 @@ async function run() {
     try {
       for (const sId of createdStaffIds) {
         const s = await prisma.staff.findUnique({ where: { id: sId }, select: { userId: true } });
+        await prisma.staffSalaryPayment.deleteMany({ where: { staffId: sId } });
         await prisma.staffSalary.deleteMany({ where: { staffId: sId } });
         await prisma.staff.deleteMany({ where: { id: sId } });
         if (s?.userId) {

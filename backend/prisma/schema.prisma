@@ -28,6 +28,7 @@ model Gym {
   users                User[]
   staff                Staff[]
   staffSalaries        StaffSalary[]
+  staffSalaryPayments  StaffSalaryPayment[]
   roles                Role[]
   auditLogs AuditLog[]
   members   Member[]
@@ -87,6 +88,8 @@ model User {
   processedRefunds     Refund[]                 @relation("ProcessedRefunds")
   markedAttendance     Attendance[]             @relation("MarkedAttendance")
   createdStaffSalaries StaffSalary[]            @relation("CreatedStaffSalaries")
+  createdStaffSalaryPayments StaffSalaryPayment[] @relation("CreatedStaffSalaryPayments")
+  voidedStaffSalaryPayments  StaffSalaryPayment[] @relation("VoidedStaffSalaryPayments")
 
   @@unique([gymId, email])
   @@index([gymId, status])
@@ -116,9 +119,10 @@ model Staff {
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
-  gym           Gym           @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  user          User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
-  salaryHistory StaffSalary[]
+  gym            Gym                  @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  user           User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  salaryHistory  StaffSalary[]
+  salaryPayments StaffSalaryPayment[]
 
   @@unique([gymId, employeeCode])
   @@index([gymId, status])
@@ -143,13 +147,54 @@ model StaffSalary {
   createdById   String?  @map("created_by_id") @db.Uuid
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
 
-  gym       Gym   @relation(fields: [gymId], references: [id], onDelete: Cascade)
-  staff     Staff @relation(fields: [staffId], references: [id], onDelete: Cascade)
-  createdBy User? @relation("CreatedStaffSalaries", fields: [createdById], references: [id], onDelete: SetNull)
+  gym            Gym                  @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  staff          Staff                @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  createdBy      User?                @relation("CreatedStaffSalaries", fields: [createdById], references: [id], onDelete: SetNull)
+  salaryPayments StaffSalaryPayment[]
 
   @@index([gymId, staffId, isCurrent])
   @@index([staffId, effectiveFrom])
   @@map("staff_salaries")
+}
+
+// 4b. Staff Salary Payouts / Payments Ledger
+model StaffSalaryPayment {
+  id                   String    @id @default(uuid()) @db.Uuid
+  gymId                String    @map("gym_id") @db.Uuid
+  staffId              String    @map("staff_id") @db.Uuid
+  staffSalaryId        String?   @map("staff_salary_id") @db.Uuid
+  paymentCode          String    @map("payment_code") @db.VarChar(50)
+  payPeriod            String    @map("pay_period") @db.VarChar(7) // 'YYYY-MM'
+  paymentDate          DateTime  @map("payment_date") @db.Date
+  paymentType          String    @default("salary") @map("payment_type") @db.VarChar(30) // 'salary', 'advance', 'bonus', 'settlement'
+  baseSalarySnapshot   Decimal   @default(0) @map("base_salary_snapshot") @db.Decimal(12, 2)
+  allowancesSnapshot   Decimal   @default(0) @map("allowances_snapshot") @db.Decimal(12, 2)
+  deductionsSnapshot   Decimal   @default(0) @map("deductions_snapshot") @db.Decimal(12, 2)
+  bonusAmount          Decimal   @default(0) @map("bonus_amount") @db.Decimal(12, 2)
+  extraDeduction       Decimal   @default(0) @map("extra_deduction") @db.Decimal(12, 2)
+  paidAmount           Decimal   @map("paid_amount") @db.Decimal(12, 2)
+  paymentMethod        String    @map("payment_method") @db.VarChar(30) // 'cash', 'upi', 'bank_transfer', 'card', 'cheque'
+  transactionReference String?   @map("transaction_reference") @db.VarChar(150)
+  status               String    @default("paid") @db.VarChar(20) // 'paid', 'voided'
+  notes                String?   @db.Text
+  voidReason           String?   @map("void_reason") @db.Text
+  voidedAt             DateTime? @map("voided_at") @db.Timestamptz()
+  voidedById           String?   @map("voided_by_id") @db.Uuid
+  createdById          String?   @map("created_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  gym         Gym          @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  staff       Staff        @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  staffSalary StaffSalary? @relation(fields: [staffSalaryId], references: [id], onDelete: SetNull)
+  createdBy   User?        @relation("CreatedStaffSalaryPayments", fields: [createdById], references: [id], onDelete: SetNull)
+  voidedBy    User?        @relation("VoidedStaffSalaryPayments", fields: [voidedById], references: [id], onDelete: SetNull)
+
+  @@unique([gymId, paymentCode])
+  @@index([gymId, staffId, payPeriod])
+  @@index([gymId, staffId, status])
+  @@index([gymId, paymentDate])
+  @@map("staff_salary_payments")
 }
 
 // 5. Roles

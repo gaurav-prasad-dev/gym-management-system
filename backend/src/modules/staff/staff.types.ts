@@ -89,3 +89,30 @@ export interface StaffFilterQuery {
   sortBy?: 'createdAt' | 'fullName' | 'employeeCode' | 'joiningDate' | 'status' | 'designation';
   sortOrder?: 'asc' | 'desc';
 }
+
+export type SalaryPaymentType = 'salary' | 'advance' | 'bonus' | 'settlement';
+export type SalaryPaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'card' | 'cheque';
+
+export interface CreateStaffSalaryPaymentInput {
+  payPeriod: string; // YYYY-MM
+  paymentDate: string; // YYYY-MM-DD
+  paymentType?: SalaryPaymentType;
+  bonusAmount?: number;
+  extraDeduction?: number;
+  paidAmount: number;
+  paymentMethod: SalaryPaymentMethod;
+  transactionReference?: string | null;
+  notes?: string | null;
+}
+
+export interface VoidStaffSalaryPaymentInput {
+  reason: string;
+}
+
+export interface SalaryPaymentsFilterQuery {
+  payPeriod?: string;
+  paymentType?: SalaryPaymentType | 'all';
+  status?: 'paid' | 'voided' | 'all';
+  page?: number;
+  limit?: number;
+}

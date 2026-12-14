@@ -21,6 +21,46 @@ export interface StaffSalaryRecord {
   createdAt: string;
 }
 
+export type SalaryPaymentType = 'salary' | 'advance' | 'bonus' | 'settlement';
+export type SalaryPaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'card' | 'cheque';
+
+export interface StaffSalaryPaymentRecord {
+  id: string;
+  staffId: string;
+  staffSalaryId?: string | null;
+  paymentCode: string;
+  payPeriod: string;
+  paymentDate: string;
+  paymentType: SalaryPaymentType;
+  baseSalarySnapshot: number;
+  allowancesSnapshot: number;
+  deductionsSnapshot: number;
+  bonusAmount: number;
+  extraDeduction: number;
+  paidAmount: number;
+  paymentMethod: SalaryPaymentMethod;
+  transactionReference?: string | null;
+  status: 'paid' | 'voided';
+  notes?: string | null;
+  voidReason?: string | null;
+  voidedAt?: string | null;
+  voidedBy?: { id: string; fullName: string } | null;
+  createdBy?: { id: string; fullName: string } | null;
+  createdAt: string;
+}
+
+export interface StaffSalaryPaymentSummary {
+  currentPayPeriod: string;
+  monthlyPackageNet: number;
+  totalPaidLifetime: number;
+  totalPaymentsCount: number;
+  paidCurrentPeriod: number;
+  paidAgainstSalaryCurrentPeriod: number;
+  currentMonthRemaining: number;
+  lastPaymentDate: string | null;
+  lastPaymentAmount: number;
+}
+
 export interface StaffRecord {
   id: string;
   userId: string | null;
@@ -55,6 +95,8 @@ export interface StaffDetailRecord extends StaffRecord {
   salary: number | null;
   currentSalary: StaffSalaryRecord | null;
   salaryHistory: StaffSalaryRecord[];
+  salaryPayments: StaffSalaryPaymentRecord[];
+  salaryPaymentSummary: StaffSalaryPaymentSummary | null;
 }
 
 export interface StaffStats {
@@ -94,4 +136,43 @@ export function getInitials(name?: string | null): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].charAt(0).toUpperCase();
   return `${parts[0].charAt(0)}${parts[parts.length - 1].charAt(0)}`.toUpperCase();
+}
+
+export function formatPayPeriod(period?: string | null): string {
+  if (!period || !/^\d{4}-\d{2}$/.test(period)) return period || '—';
+  const [year, month] = period.split('-').map(Number);
+  const d = new Date(year, month - 1, 1);
+  return d.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+}
+
+export function formatPaymentMethod(method?: string | null): string {
+  switch (method) {
+    case 'bank_transfer':
+      return 'Bank Transfer';
+    case 'upi':
+      return 'UPI';
+    case 'cash':
+      return 'Cash';
+    case 'card':
+      return 'Card';
+    case 'cheque':
+      return 'Cheque';
+    default:
+      return method || '—';
+  }
+}
+
+export function formatPaymentType(type?: string | null): string {
+  switch (type) {
+    case 'salary':
+      return 'Monthly Salary';
+    case 'advance':
+      return 'Salary Advance';
+    case 'bonus':
+      return 'Bonus / Incentive';
+    case 'settlement':
+      return 'Full Settlement';
+    default:
+      return type || 'Salary';
+  }
 }

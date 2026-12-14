@@ -169,6 +169,65 @@ export class StaffController {
       next(error);
     }
   }
+
+  async getStaffSalaryPayments(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const staffId = req.params.id as string;
+      const result = await staffService.getStaffSalaryPayments(gymId, staffId, req.query as any);
+      res.status(200).json({
+        success: true,
+        message: 'Staff salary payments retrieved successfully',
+        data: result.items,
+        summary: result.summary,
+        pagination: result.pagination,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createStaffSalaryPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const actorUserId = req.user!.userId;
+      const staffId = req.params.id as string;
+      const ipAddress = req.ip;
+
+      const payment = await staffService.createStaffSalaryPayment(
+        gymId,
+        staffId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendCreated(res, 'Staff salary payment recorded successfully', payment);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async voidStaffSalaryPayment(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const gymId = req.user!.gymId;
+      const actorUserId = req.user!.userId;
+      const staffId = req.params.id as string;
+      const paymentId = req.params.paymentId as string;
+      const ipAddress = req.ip;
+
+      const payment = await staffService.voidStaffSalaryPayment(
+        gymId,
+        staffId,
+        paymentId,
+        actorUserId,
+        req.body,
+        ipAddress
+      );
+      sendSuccess(res, 'Staff salary payment voided successfully', payment);
+    } catch (error) {
+      next(error);
+    }
+  }
 }
 
 export const staffController = new StaffController();

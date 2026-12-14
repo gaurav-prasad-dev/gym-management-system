@@ -175,3 +175,43 @@ export const staffListQuerySchema = z.object({
     .default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
+
+const payPeriodRegex = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export const createSalaryPaymentSchema = z.object({
+  payPeriod: z
+    .string()
+    .trim()
+    .regex(payPeriodRegex, 'Pay period must be in YYYY-MM format (e.g. 2026-12)'),
+  paymentDate: z.string().regex(dateRegex, 'Payment date must be in YYYY-MM-DD format'),
+  paymentType: z.enum(['salary', 'advance', 'bonus', 'settlement']).default('salary'),
+  bonusAmount: z.coerce.number().min(0, 'Bonus cannot be negative').default(0),
+  extraDeduction: z.coerce.number().min(0, 'Extra deduction cannot be negative').default(0),
+  paidAmount: z.coerce.number().positive('Paid amount must be greater than zero'),
+  paymentMethod: z.enum(['cash', 'upi', 'bank_transfer', 'card', 'cheque']),
+  transactionReference: optionalNullableString(150),
+  notes: optionalNullableString(1000),
+});
+
+export const voidSalaryPaymentSchema = z.object({
+  reason: z.string().trim().min(3, 'Void reason must be at least 3 characters').max(500),
+});
+
+export const salaryPaymentIdParamSchema = z.object({
+  id: z.string().uuid('Invalid staff ID'),
+  paymentId: z.string().uuid('Invalid salary payment ID'),
+});
+
+export const salaryPaymentsQuerySchema = z.object({
+  payPeriod: z.preprocess(
+    emptyToUndefined,
+    z.string().regex(payPeriodRegex, 'Invalid pay period format').optional()
+  ),
+  paymentType: z.preprocess(
+    emptyToUndefined,
+    z.enum(['salary', 'advance', 'bonus', 'settlement', 'all']).optional()
+  ),
+  status: z.preprocess(emptyToUndefined, z.enum(['paid', 'voided', 'all']).optional()),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(100).default(20),
+});

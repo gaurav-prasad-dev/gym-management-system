@@ -10,6 +10,10 @@ import {
   assignStaffRolesSchema,
   toggleLoginAccessSchema,
   upsertSalarySchema,
+  createSalaryPaymentSchema,
+  voidSalaryPaymentSchema,
+  salaryPaymentIdParamSchema,
+  salaryPaymentsQuerySchema,
   staffIdParamSchema,
   staffListQuerySchema,
 } from './staff.validation';
@@ -109,6 +113,30 @@ router.post(
   requirePermission(['staff.salary.manage', 'staff.manage']),
   validateRequest({ params: staffIdParamSchema, body: upsertSalarySchema }),
   (req, res, next) => staffController.upsertStaffSalary(req, res, next)
+);
+
+router.get(
+  '/:id/salary-payments',
+  authenticateBilling,
+  requirePermission(['staff.salary.view', 'staff.salary.manage', 'staff.manage']),
+  validateRequest({ params: staffIdParamSchema, query: salaryPaymentsQuerySchema }),
+  (req, res, next) => staffController.getStaffSalaryPayments(req, res, next)
+);
+
+router.post(
+  '/:id/salary-payments',
+  authenticateBilling,
+  requirePermission(['staff.salary.manage', 'staff.manage']),
+  validateRequest({ params: staffIdParamSchema, body: createSalaryPaymentSchema }),
+  (req, res, next) => staffController.createStaffSalaryPayment(req, res, next)
+);
+
+router.patch(
+  '/:id/salary-payments/:paymentId/void',
+  authenticateBilling,
+  requirePermission(['staff.salary.manage', 'staff.manage']),
+  validateRequest({ params: salaryPaymentIdParamSchema, body: voidSalaryPaymentSchema }),
+  (req, res, next) => staffController.voidStaffSalaryPayment(req, res, next)
 );
 
 export const staffRoutes = router;

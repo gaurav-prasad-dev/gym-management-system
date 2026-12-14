@@ -11,6 +11,9 @@ import {
   AssignStaffRolesInput,
   ToggleLoginAccessInput,
   UpsertStaffSalaryInput,
+  CreateStaffSalaryPaymentInput,
+  VoidStaffSalaryPaymentInput,
+  SalaryPaymentsFilterQuery,
   StaffFilterQuery,
 } from './staff.types';
 
@@ -316,6 +319,26 @@ export class StaffService {
 
     const currentSalary = salaryRecords.find((s: any) => s.isCurrent) || salaryRecords[0] || null;
 
+    let salaryPayments: any[] = [];
+    let salaryPaymentSummary: any = null;
+
+    if (actorAccess.canViewSalary) {
+      const rawPayments = await prisma.staffSalaryPayment.findMany({
+        where: { gymId, staffId },
+        include: {
+          createdBy: { select: { id: true, fullName: true } },
+          voidedBy: { select: { id: true, fullName: true } },
+        },
+        orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }],
+      });
+
+      salaryPayments = rawPayments.map((p) => this.formatSalaryPayment(p));
+      salaryPaymentSummary = this.computeSalaryPaymentSummary(
+        rawPayments,
+        currentSalary?.netReference ?? (staff.salary !== null ? Number(staff.salary) : 0)
+      );
+    }
+
     return {
       ...base,
       roles,
@@ -324,6 +347,8 @@ export class StaffService {
       salary: actorAccess.canViewSalary && staff.salary !== null ? Number(staff.salary) : null,
       currentSalary,
       salaryHistory: salaryRecords,
+      salaryPayments,
+      salaryPaymentSummary,
     };
   }
 
@@ -1387,6 +1412,278 @@ export class StaffService {
       createdBy: created.createdBy,
       createdAt: created.createdAt,
     };
+  }
+
+  private formatSalaryPayment(p: any) {
+    return {
+      id: p.id,
+      staffId: p.staffId,
+      staffSalaryId: p.staffSalaryId,
+      paymentCode: p.paymentCode,
+      payPeriod: p.payPeriod,
+      paymentDate: p.paymentDate,
+      paymentType: p.paymentType,
+      baseSalarySnapshot: Number(p.baseSalarySnapshot),
+      allowancesSnapshot: Number(p.allowancesSnapshot),
+      deductionsSnapshot: Number(p.deductionsSnapshot),
+      bonusAmount: Number(p.bonusAmount),
+      extraDeduction: Number(p.extraDeduction),
+      paidAmount: Number(p.paidAmount),
+      paymentMethod: p.paymentMethod,
+      transactionReference: p.transactionReference,
+      status: p.status,
+      notes: p.notes,
+      voidReason: p.voidReason,
+      voidedAt: p.voidedAt,
+      voidedBy: p.voidedBy || null,
+      createdBy: p.createdBy || null,
+      createdAt: p.createdAt,
+    };
+  }
+
+  private computeSalaryPaymentSummary(rawPayments: any[], monthlyPackageNet: number, targetPeriod?: string) {
+    const now = new Date();
+    const currentPayPeriod =
+      targetPeriod || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    const activePayments = rawPayments.filter((p) => p.status === 'paid');
+    const totalPaidLifetime = activePayments.reduce((sum, p) => sum + Number(p.paidAmount), 0);
+    const periodPayments = activePayments.filter((p) => p.payPeriod === currentPayPeriod);
+    const paidCurrentPeriod = periodPayments.reduce((sum, p) => sum + Number(p.paidAmount), 0);
+    const paidAgainstSalaryCurrentPeriod = periodPayments
+      .filter((p) => p.paymentType !== 'bonus')
+      .reduce((sum, p) => sum + Number(p.paidAmount), 0);
+    const currentMonthRemaining = Math.max(0, monthlyPackageNet - paidAgainstSalaryCurrentPeriod);
+
+    const latestPaid = activePayments[0] || null;
+
+    return {
+      currentPayPeriod,
+      monthlyPackageNet,
+      totalPaidLifetime,
+      totalPaymentsCount: activePayments.length,
+      paidCurrentPeriod,
+      paidAgainstSalaryCurrentPeriod,
+      currentMonthRemaining,
+      lastPaymentDate: latestPaid ? latestPaid.paymentDate : null,
+      lastPaymentAmount: latestPaid ? Number(latestPaid.paidAmount) : 0,
+    };
+  }
+
+  async getStaffSalaryPayments(
+    gymId: string,
+    staffId: string,
+    query: SalaryPaymentsFilterQuery
+  ) {
+    const staff = await prisma.staff.findFirst({
+      where: { id: staffId, gymId },
+      select: {
+        id: true,
+        salary: true,
+        salaryHistory: {
+          where: { isCurrent: true },
+          take: 1,
+          orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+        },
+      },
+    });
+
+    if (!staff) {
+      throw new AppError('Staff member not found', 404, 'STAFF_NOT_FOUND');
+    }
+
+    const page = Number(query.page) || 1;
+    const limit = Number(query.limit) || 20;
+    const skip = (page - 1) * limit;
+
+    const whereClause: any = { gymId, staffId };
+    if (query.payPeriod) whereClause.payPeriod = query.payPeriod;
+    if (query.paymentType && query.paymentType !== 'all') whereClause.paymentType = query.paymentType;
+    if (query.status && query.status !== 'all') whereClause.status = query.status;
+
+    const [total, items, allStaffPayments] = await Promise.all([
+      prisma.staffSalaryPayment.count({ where: whereClause }),
+      prisma.staffSalaryPayment.findMany({
+        where: whereClause,
+        include: {
+          createdBy: { select: { id: true, fullName: true } },
+          voidedBy: { select: { id: true, fullName: true } },
+        },
+        orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }],
+        skip,
+        take: limit,
+      }),
+      prisma.staffSalaryPayment.findMany({
+        where: { gymId, staffId },
+        orderBy: [{ paymentDate: 'desc' }, { createdAt: 'desc' }],
+      }),
+    ]);
+
+    const currentSal = staff.salaryHistory[0];
+    const monthlyPackageNet = currentSal
+      ? Number(currentSal.basicSalary) + Number(currentSal.allowances) - Number(currentSal.deductions)
+      : staff.salary !== null
+      ? Number(staff.salary)
+      : 0;
+
+    return {
+      items: items.map((p) => this.formatSalaryPayment(p)),
+      summary: this.computeSalaryPaymentSummary(
+        allStaffPayments,
+        monthlyPackageNet,
+        query.payPeriod
+      ),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+
+  async createStaffSalaryPayment(
+    gymId: string,
+    staffId: string,
+    actorUserId: string,
+    input: CreateStaffSalaryPaymentInput,
+    ipAddress?: string
+  ) {
+    const staff = await prisma.staff.findFirst({
+      where: { id: staffId, gymId },
+      select: { id: true, fullName: true, employeeCode: true, salary: true },
+    });
+
+    if (!staff) {
+      throw new AppError('Staff member not found', 404, 'STAFF_NOT_FOUND');
+    }
+
+    const paymentDate = new Date(input.paymentDate);
+    const paymentYear = paymentDate.getFullYear();
+
+    const created = await prisma.$transaction(async (tx) => {
+      const currentSalary = await tx.staffSalary.findFirst({
+        where: { gymId, staffId, isCurrent: true },
+        orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+      });
+
+      const paymentCode = await generateNextDocumentNumber(tx, gymId, 'SAL', paymentYear);
+
+      const baseSnapshot = currentSalary
+        ? Number(currentSalary.basicSalary)
+        : staff.salary !== null
+        ? Number(staff.salary)
+        : 0;
+      const allowancesSnapshot = currentSalary ? Number(currentSalary.allowances) : 0;
+      const deductionsSnapshot = currentSalary ? Number(currentSalary.deductions) : 0;
+
+      const payment = await tx.staffSalaryPayment.create({
+        data: {
+          gymId,
+          staffId,
+          staffSalaryId: currentSalary?.id || null,
+          paymentCode,
+          payPeriod: input.payPeriod,
+          paymentDate,
+          paymentType: input.paymentType || 'salary',
+          baseSalarySnapshot: baseSnapshot,
+          allowancesSnapshot,
+          deductionsSnapshot,
+          bonusAmount: input.bonusAmount ?? 0,
+          extraDeduction: input.extraDeduction ?? 0,
+          paidAmount: input.paidAmount,
+          paymentMethod: input.paymentMethod,
+          transactionReference: input.transactionReference?.trim() || null,
+          status: 'paid',
+          notes: input.notes?.trim() || null,
+          createdById: actorUserId,
+        },
+        include: {
+          createdBy: { select: { id: true, fullName: true } },
+          voidedBy: { select: { id: true, fullName: true } },
+        },
+      });
+
+      await auditService.log(
+        {
+          gymId,
+          userId: actorUserId,
+          action: 'pay_staff_salary',
+          entityType: 'staff_salary_payment',
+          entityId: payment.id,
+          newValues: {
+            staffId,
+            employeeCode: staff.employeeCode,
+            paymentCode,
+            payPeriod: input.payPeriod,
+            paymentType: payment.paymentType,
+            paidAmount: Number(payment.paidAmount),
+            paymentMethod: payment.paymentMethod,
+          },
+          ipAddress,
+        },
+        tx
+      );
+
+      return payment;
+    });
+
+    return this.formatSalaryPayment(created);
+  }
+
+  async voidStaffSalaryPayment(
+    gymId: string,
+    staffId: string,
+    paymentId: string,
+    actorUserId: string,
+    input: VoidStaffSalaryPaymentInput,
+    ipAddress?: string
+  ) {
+    const existing = await prisma.staffSalaryPayment.findFirst({
+      where: { id: paymentId, gymId, staffId },
+    });
+
+    if (!existing) {
+      throw new AppError('Salary payment record not found', 404, 'SALARY_PAYMENT_NOT_FOUND');
+    }
+
+    if (existing.status === 'voided') {
+      throw new AppError('This salary payment is already voided', 400, 'ALREADY_VOIDED');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const voided = await tx.staffSalaryPayment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'voided',
+          voidReason: input.reason.trim(),
+          voidedAt: new Date(),
+          voidedById: actorUserId,
+        },
+        include: {
+          createdBy: { select: { id: true, fullName: true } },
+          voidedBy: { select: { id: true, fullName: true } },
+        },
+      });
+
+      await auditService.log(
+        {
+          gymId,
+          userId: actorUserId,
+          action: 'void_staff_salary_payment',
+          entityType: 'staff_salary_payment',
+          entityId: paymentId,
+          oldValues: { status: existing.status, paidAmount: Number(existing.paidAmount) },
+          newValues: { status: 'voided', voidReason: input.reason.trim() },
+          ipAddress,
+        },
+        tx
+      );
+
+      return voided;
+    });
+
+    return this.formatSalaryPayment(updated);
   }
 }
 
