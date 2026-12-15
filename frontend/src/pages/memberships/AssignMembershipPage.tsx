@@ -1,19 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Breadcrumbs } from '../../components/common/Breadcrumbs';
-import { FormSection } from '../../components/common/FormSection';
-import { TextInput, SelectInput, TextAreaInput } from '../../components/common/FormFields';
-import {
-  User,
-  Dumbbell,
-  Percent,
-  CreditCard,
-  Save,
-  AlertCircle,
-  Search,
-  ArrowRight,
-  FileText,
-} from 'lucide-react';
+import { AlertCircle, RotateCcw, Search } from 'lucide-react';
 
 interface Plan {
   id: string;
@@ -32,6 +20,9 @@ interface MemberOption {
   phone: string;
   status: string;
 }
+
+const inputClass =
+  'h-11 w-full rounded-lg border border-[#bcd0ef] bg-white px-4 text-[14px] font-medium text-slate-950 outline-none transition-all placeholder:text-slate-400 focus:border-[#3867b7] focus:ring-2 focus:ring-[#3867b7]/10';
 
 export const AssignMembershipPage: React.FC = () => {
   const navigate = useNavigate();
@@ -96,7 +87,6 @@ export const AssignMembershipPage: React.FC = () => {
           }
         }
 
-        // Set default plan and price
         const initialPlan =
           loadedPlans.find((p) => p.id === preselectedPlanId) || loadedPlans[0];
         const initialMember =
@@ -111,7 +101,7 @@ export const AssignMembershipPage: React.FC = () => {
           finalAmount: initialPrice,
           initialPaymentAmount: initialPrice,
         }));
-      } catch (err: any) {
+      } catch (err) {
         console.error('Error initializing form data:', err);
       } finally {
         setIsLoading(false);
@@ -124,7 +114,6 @@ export const AssignMembershipPage: React.FC = () => {
   const selectedPlan = plans.find((p) => p.id === formData.planId);
   const selectedMember = members.find((m) => m.id === formData.memberId);
 
-  // Calculate End Date
   const calculateEndDate = () => {
     if (!formData.startDate || !selectedPlan) return '';
     const date = new Date(formData.startDate);
@@ -133,23 +122,20 @@ export const AssignMembershipPage: React.FC = () => {
     const val = selectedPlan.durationValue || 1;
     const unit = selectedPlan.durationUnit || 'months';
 
-    if (unit === 'days') {
-      date.setDate(date.getDate() + val);
-    } else if (unit === 'months') {
-      date.setMonth(date.getMonth() + val);
-    } else if (unit === 'years') {
-      date.setFullYear(date.getFullYear() + val);
-    }
+    if (unit === 'days') date.setDate(date.getDate() + val);
+    else if (unit === 'months') date.setMonth(date.getMonth() + val);
+    else if (unit === 'years') date.setFullYear(date.getFullYear() + val);
     return date.toISOString().slice(0, 10);
   };
 
   const calculatedEndDate = calculateEndDate();
+  const basePrice = selectedPlan ? Number(selectedPlan.price) : 0;
+  const pendingAmount = Math.max(0, formData.finalAmount - formData.initialPaymentAmount);
 
-  // Handlers for dynamic calculation
   const handlePlanChange = (planId: string) => {
     const chosen = plans.find((p) => p.id === planId);
-    const basePrice = chosen ? Number(chosen.price) : 0;
-    const finalAmt = Math.max(0, basePrice - formData.discountAmount);
+    const price = chosen ? Number(chosen.price) : 0;
+    const finalAmt = Math.max(0, price - formData.discountAmount);
     setFormData((prev) => ({
       ...prev,
       planId,
@@ -160,7 +146,6 @@ export const AssignMembershipPage: React.FC = () => {
   };
 
   const handleDiscountChange = (discount: number) => {
-    const basePrice = selectedPlan ? Number(selectedPlan.price) : 0;
     const finalAmt = Math.max(0, basePrice - discount);
     setFormData((prev) => ({
       ...prev,
@@ -170,15 +155,26 @@ export const AssignMembershipPage: React.FC = () => {
     }));
   };
 
-  const applyDiscountPercent = (percent: number) => {
-    const basePrice = selectedPlan ? Number(selectedPlan.price) : 0;
-    const discount = Math.round((basePrice * percent) / 100);
-    handleDiscountChange(discount);
+  const handleReset = () => {
+    const defaultPlan = plans[0];
+    const defaultMember = members[0];
+    const defaultPrice = defaultPlan ? Number(defaultPlan.price) : 0;
+    setMemberSearchTerm('');
+    setFormData({
+      memberId: defaultMember?.id || '',
+      planId: defaultPlan?.id || '',
+      startDate: todayStr,
+      discountAmount: 0,
+      finalAmount: defaultPrice,
+      initialPaymentAmount: defaultPrice,
+      initialPaymentMethod: 'upi',
+      paymentReference: '',
+      notes: '',
+    });
+    setErrors({});
+    setServerError(null);
   };
 
-  const pendingAmount = Math.max(0, formData.finalAmount - formData.initialPaymentAmount);
-
-  // Filtered members list for search
   const filteredMembers = members.filter((m) => {
     if (!memberSearchTerm.trim()) return true;
     const term = memberSearchTerm.toLowerCase();
@@ -194,12 +190,10 @@ export const AssignMembershipPage: React.FC = () => {
     if (!formData.memberId) newErrors.memberId = 'Please select a member';
     if (!formData.planId) newErrors.planId = 'Please select a membership plan';
     if (!formData.startDate) newErrors.startDate = 'Start date is required';
-    if (formData.initialPaymentAmount < 0) {
-      newErrors.initialPaymentAmount = 'Initial payment cannot be negative';
-    }
-    if (formData.initialPaymentAmount > formData.finalAmount) {
-      newErrors.initialPaymentAmount = 'Initial payment cannot exceed final subscription amount';
-    }
+    if (formData.initialPaymentAmount < 0)
+      newErrors.initialPaymentAmount = 'Payment cannot be negative';
+    if (formData.initialPaymentAmount > formData.finalAmount)
+      newErrors.initialPaymentAmount = 'Payment cannot exceed final amount';
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -212,23 +206,21 @@ export const AssignMembershipPage: React.FC = () => {
     setServerError(null);
 
     try {
-      const payload = {
-        memberId: formData.memberId,
-        planId: formData.planId,
-        startDate: formData.startDate,
-        endDate: calculatedEndDate || undefined,
-        discountAmount: Number(formData.discountAmount || 0),
-        finalAmount: Number(formData.finalAmount),
-        initialPaymentAmount: Number(formData.initialPaymentAmount || 0),
-        initialPaymentMethod: formData.initialPaymentMethod,
-        paymentReference: formData.paymentReference.trim() || undefined,
-        notes: formData.notes.trim() || undefined,
-      };
-
       const res = await fetch('/api/v1/memberships/assign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          memberId: formData.memberId,
+          planId: formData.planId,
+          startDate: formData.startDate,
+          endDate: calculatedEndDate || undefined,
+          discountAmount: Number(formData.discountAmount || 0),
+          finalAmount: Number(formData.finalAmount),
+          initialPaymentAmount: Number(formData.initialPaymentAmount || 0),
+          initialPaymentMethod: formData.initialPaymentMethod,
+          paymentReference: formData.paymentReference.trim() || undefined,
+          notes: formData.notes.trim() || undefined,
+        }),
       });
 
       const json = await res.json();
@@ -236,7 +228,6 @@ export const AssignMembershipPage: React.FC = () => {
         throw new Error(json.message || 'Failed to assign membership');
       }
 
-      // Success: return to memberships page with subscriptions view active
       navigate('/memberships');
     } catch (err: any) {
       setServerError(err.message || 'An error occurred while assigning membership');
@@ -248,494 +239,311 @@ export const AssignMembershipPage: React.FC = () => {
   if (isLoading) {
     return (
       <div className="py-24 flex flex-col items-center justify-center space-y-3">
-        <div className="w-7 h-7 border-2 border-[#2563EB] border-t-transparent rounded-full animate-spin" />
-        <span className="text-xs text-slate-500 font-medium">Loading membership assignment form...</span>
+        <div className="w-7 h-7 border-2 border-[#3867b7] border-t-transparent rounded-full animate-spin" />
+        <span className="text-xs text-slate-500 font-medium">
+          Loading membership assignment form...
+        </span>
       </div>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-12">
-      {/* 1. Sticky Header with Breadcrumbs & Action Buttons */}
-      <div className="sticky top-0 z-30 bg-white/90 backdrop-blur-md -mx-4 sm:-mx-6 lg:-mx-8 px-4 sm:px-6 lg:px-8 py-3.5 border-b border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6 transition-all">
-        <Breadcrumbs
-          items={[
-            { label: 'Dashboard', to: '/dashboard' },
-            { label: 'Memberships', to: '/memberships' },
-            { label: 'Assign Membership' },
-          ]}
-          className="mb-0"
-        />
+    <form
+      onSubmit={handleSubmit}
+      className="min-h-[calc(100vh-2rem)] rounded-2xl border border-[#d7e4f6] bg-white shadow-[0_2px_16px_rgba(15,23,42,0.04)] overflow-hidden flex flex-col"
+    >
+      {/* Sticky Top Action Bar matching /sales/b2c/new */}
+      <div className="sticky top-0 z-30 border-b border-[#d7e4f6] bg-slate-50/60 px-6 sm:px-8 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <Breadcrumbs
+              items={[
+                { label: 'Memberships', to: '/memberships' },
+                { label: 'Assign Membership' },
+              ]}
+              className="mb-0"
+            />
+            {selectedMember && (
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                {selectedMember.fullName} ({selectedMember.memberCode})
+              </span>
+            )}
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+              Total ₹{formData.finalAmount.toLocaleString('en-IN')}
+            </span>
+          </div>
 
-        <div className="flex items-center space-x-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => navigate('/memberships')}
-            disabled={isSubmitting}
-            className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-[#475569] hover:text-[#0F172A] shadow-2xs hover:border-slate-300 transition-all cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="inline-flex items-center space-x-2 px-6 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all duration-150 disabled:opacity-50 cursor-pointer"
-          >
-            <Save className="w-4 h-4 stroke-[2.25]" />
-            <span>{isSubmitting ? 'Subscribing...' : 'Confirm Subscription'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#3867b7] px-4 text-[12.5px] font-semibold text-white shadow-sm transition-all hover:bg-[#2f58a3] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+            >
+              {isSubmitting ? 'Assigning...' : 'Assign Membership'}
+            </button>
+            <button
+              type="button"
+              onClick={handleReset}
+              disabled={isSubmitting}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#bcd0ef] bg-white px-3.5 text-[12.5px] font-semibold text-slate-700 shadow-sm transition-all hover:bg-slate-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Reset</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/memberships')}
+              disabled={isSubmitting}
+              className="inline-flex h-9 items-center rounded-lg border border-[#bcd0ef] bg-white px-3.5 text-[12.5px] font-semibold text-slate-700 shadow-sm transition-all hover:bg-slate-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       </div>
 
-      {serverError && (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center space-x-2.5 shadow-2xs">
-          <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-          <span>{serverError}</span>
-        </div>
-      )}
+      <div className="w-full px-6 sm:px-8 py-6 sm:py-7 space-y-6 flex-1">
+        {serverError && (
+          <div className="rounded-md border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12px] font-bold text-rose-700 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-500" />
+            <span>{serverError}</span>
+          </div>
+        )}
 
-      {/* Main Grid: Form Sections on Left, Live Card Preview on Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Form Column (8 cols on lg) */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Section 1: Member Selection */}
-          <FormSection
-            icon={<User className="w-4 h-4" />}
-            title="Gym Member Selection"
-            onReset={() => {
-              setFormData((prev) => ({ ...prev, memberId: '' }));
-              setMemberSearchTerm('');
-            }}
-          >
-            <div className="sm:col-span-3 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <span className="block text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
-                  Search &amp; Pick Member <span className="text-rose-500 font-bold">*</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => navigate('/members/add')}
-                  className="text-xs text-[#2563EB] hover:underline font-semibold self-start sm:self-auto cursor-pointer"
-                >
-                  + Register New Member
-                </button>
-              </div>
+        {/* Section 1: Member & Plan */}
+        <div className="overflow-hidden rounded-xl border border-[#d7e4f6] bg-white shadow-sm">
+          <div className="bg-white px-6 pb-2.5 pt-4">
+            <h3 className="border-l-4 border-[#3867b7] pl-3 text-[18px] font-bold tracking-tight text-slate-950">
+              Member &amp; Plan Details
+            </h3>
+          </div>
 
-              {/* Search Bar for Member Filter */}
+          <div className="grid grid-cols-1 gap-x-5 gap-y-4 px-6 pb-6 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Filter Member
+              </label>
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Filter by name, phone, or member code..."
                   value={memberSearchTerm}
                   onChange={(e) => setMemberSearchTerm(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#346CB0]/15 focus:border-[#346CB0] text-xs sm:text-sm font-medium"
+                  placeholder="Name, ID, or phone..."
+                  className={`${inputClass} pl-9`}
                 />
               </div>
+            </div>
 
-              {/* Members Dropdown */}
+            <div className="lg:col-span-2">
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Select Member <span className="text-rose-500">*</span>
+              </label>
               <select
                 value={formData.memberId}
                 onChange={(e) => {
-                  setFormData((prev) => ({ ...prev, memberId: e.target.value }));
-                  if (errors.memberId) setErrors((prev) => ({ ...prev, memberId: '' }));
+                  setFormData({ ...formData, memberId: e.target.value });
+                  if (errors.memberId) setErrors({ ...errors, memberId: '' });
                 }}
-                className={`w-full px-3.5 py-2.5 bg-white border rounded-xl text-xs sm:text-sm font-medium transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-[#346CB0]/15 cursor-pointer shadow-2xs ${
-                  errors.memberId ? 'border-rose-400' : 'border-slate-200 focus:border-[#346CB0]'
-                }`}
+                className={`${inputClass} cursor-pointer`}
               >
-                <option value="">-- Choose Member ({filteredMembers.length} available) --</option>
+                <option value="">-- Choose Member ({filteredMembers.length}) --</option>
                 {filteredMembers.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.fullName} ({m.memberCode}) &bull; {m.phone} [{m.status}]
+                    {m.fullName} ({m.memberCode}) · {m.phone}
                   </option>
                 ))}
               </select>
               {errors.memberId && (
-                <p className="text-[11px] text-rose-500 font-semibold">{errors.memberId}</p>
-              )}
-
-              {/* Selected Member Detail Pill */}
-              {selectedMember && (
-                <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200/80 flex items-center justify-between">
-                  <div className="flex items-center space-x-3">
-                    <div className="w-9 h-9 rounded-xl bg-[#2563EB] text-white font-bold flex items-center justify-center text-xs shrink-0">
-                      {selectedMember.fullName.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <h4 className="text-xs sm:text-sm font-bold text-slate-900">
-                        {selectedMember.fullName}
-                      </h4>
-                      <p className="text-[11px] text-slate-500 font-mono">
-                        {selectedMember.memberCode} &bull; {selectedMember.phone}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/members/${selectedMember.id}`)}
-                    className="text-[11px] text-[#2563EB] font-bold hover:underline cursor-pointer"
-                  >
-                    View History &rarr;
-                  </button>
-                </div>
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{errors.memberId}</p>
               )}
             </div>
-          </FormSection>
 
-          {/* Section 2: Membership Plan & Schedule */}
-          <FormSection
-            icon={<Dumbbell className="w-4 h-4" />}
-            title="Membership Plan & Validity Period"
-            onReset={() => {
-              if (plans[0]) handlePlanChange(plans[0].id);
-              setFormData((prev) => ({ ...prev, startDate: todayStr }));
-            }}
-          >
-            <div className="sm:col-span-3 space-y-3">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
-                Choose Membership Plan <span className="text-rose-500 font-bold">*</span>
-              </span>
-
-              {/* Plan Cards Grid for Visual Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {plans.map((p) => {
-                  const isSelected = p.id === formData.planId;
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => handlePlanChange(p.id)}
-                      className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
-                        isSelected
-                          ? 'border-[#2563EB] bg-blue-50/40 shadow-xs'
-                          : 'border-slate-200/90 bg-white hover:border-slate-300 hover:bg-slate-50/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-[#2563EB] font-mono text-[10px] font-bold border border-blue-200/60">
-                          {p.durationValue} {p.durationUnit}
-                        </span>
-                        <span className="text-sm font-extrabold text-slate-900">
-                          ₹{Number(p.price).toLocaleString('en-IN')}
-                        </span>
-                      </div>
-                      <h4 className="text-xs font-bold text-slate-900 mt-2 truncate">
-                        {p.name}
-                      </h4>
-                      {p.description && (
-                        <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
-                          {p.description}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Membership Plan <span className="text-rose-500">*</span>
+              </label>
+              <select
+                value={formData.planId}
+                onChange={(e) => handlePlanChange(e.target.value)}
+                className={`${inputClass} cursor-pointer`}
+              >
+                <option value="">-- Select Plan --</option>
+                {plans.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.durationValue} {p.durationUnit}) · ₹
+                    {Number(p.price).toLocaleString('en-IN')}
+                  </option>
+                ))}
+              </select>
               {errors.planId && (
-                <p className="text-[11px] text-rose-500 font-semibold">{errors.planId}</p>
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">{errors.planId}</p>
               )}
             </div>
 
-            {/* Start Date & Calculated End Date */}
-            <TextInput
-              label="Membership Start Date"
-              type="date"
-              required
-              value={formData.startDate}
-              error={errors.startDate}
-              onChange={(e) =>
-                setFormData((prev) => ({ ...prev, startDate: e.target.value }))
-              }
-              helpText="Subscription activates from this day"
-            />
-
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
-                Calculated Expiry Date
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Start Date <span className="text-rose-500">*</span>
               </label>
-              <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <span className="text-xs text-slate-500 font-medium">Valid Until:</span>
-                <span className="text-xs font-bold text-[#346CB0] font-mono">
-                  {calculatedEndDate
-                    ? new Date(calculatedEndDate).toLocaleDateString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })
-                    : '--'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                End date is calculated automatically from plan duration
-              </p>
-            </div>
-          </FormSection>
-
-          {/* Section 3: Pricing & Discount */}
-          <FormSection
-            icon={<Percent className="w-4 h-4" />}
-            title="Promotional Discount & Final Price"
-            onReset={() => handleDiscountChange(0)}
-          >
-            <div className="sm:col-span-3 space-y-2">
-              <span className="block text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
-                Quick Promotional Discounts
-              </span>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDiscountChange(0)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border ${
-                    formData.discountAmount === 0
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  No Discount
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyDiscountPercent(10)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
-                >
-                  10% OFF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyDiscountPercent(20)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
-                >
-                  20% OFF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDiscountChange(500)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
-                >
-                  ₹500 OFF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDiscountChange(1000)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
-                >
-                  ₹1,000 OFF
-                </button>
-              </div>
-            </div>
-
-            <TextInput
-              label="Custom Discount Amount (₹)"
-              type="number"
-              min="0"
-              value={formData.discountAmount}
-              onChange={(e) => handleDiscountChange(Number(e.target.value))}
-              helpText="Deducted from standard plan price"
-            />
-
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#1E293B]">
-                Net Agreed Subscription Fee
-              </label>
-              <div className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 flex items-center justify-between">
-                <span className="text-xs text-slate-600 font-medium">Final Amount:</span>
-                <span className="text-base font-extrabold text-[#2563EB]">
-                  ₹{Number(formData.finalAmount).toLocaleString('en-IN')}
-                </span>
-              </div>
-              {formData.discountAmount > 0 && (
-                <p className="text-[11px] text-rose-600 font-semibold">
-                  Saved ₹{formData.discountAmount.toLocaleString('en-IN')} from standard rate
-                </p>
-              )}
-            </div>
-          </FormSection>
-
-          {/* Section 4: Initial Payment Collection */}
-          <FormSection
-            icon={<CreditCard className="w-4 h-4" />}
-            title="Initial Payment Collection & Settlement"
-            onReset={() =>
-              setFormData((prev) => ({
-                ...prev,
-                initialPaymentAmount: prev.finalAmount,
-                initialPaymentMethod: 'upi',
-                paymentReference: '',
-                notes: '',
-              }))
-            }
-          >
-            <TextInput
-              label="Amount Paid Now (₹)"
-              type="number"
-              min="0"
-              max={formData.finalAmount}
-              value={formData.initialPaymentAmount}
-              error={errors.initialPaymentAmount}
-              onChange={(e) =>
-                setFormData((prev) => ({
-                  ...prev,
-                  initialPaymentAmount: Number(e.target.value),
-                }))
-              }
-              helpText="Enter 0 if payment is deferred as outstanding dues"
-            />
-
-            <SelectInput
-              label="Payment Method"
-              value={formData.initialPaymentMethod}
-              onChange={(e) =>
-                setFormData((prev) => ({
-                  ...prev,
-                  initialPaymentMethod: e.target.value as any,
-                }))
-              }
-              options={[
-                { label: 'UPI (GPay / PhonePe / Paytm)', value: 'upi' },
-                { label: 'Cash', value: 'cash' },
-                { label: 'Credit / Debit Card', value: 'card' },
-                { label: 'Bank Transfer (NEFT/IMPS)', value: 'bank_transfer' },
-              ]}
-              helpText="Select mode of payment received"
-            />
-
-            <TextInput
-              label="Payment Reference / Slip #"
-              placeholder="e.g. UPI-9832049812 or Receipt #12"
-              value={formData.paymentReference}
-              onChange={(e) =>
-                setFormData((prev) => ({ ...prev, paymentReference: e.target.value }))
-              }
-              helpText="Optional transaction ID for accounting reconciliation"
-            />
-
-            <div className="sm:col-span-3">
-              <TextAreaInput
-                label="Subscription Notes / Special Concessions"
-                rows={2}
-                placeholder="e.g. Paid in cash, referred by John Doe, locker #14 assigned..."
-                value={formData.notes}
-                onChange={(e) =>
-                  setFormData((prev) => ({ ...prev, notes: e.target.value }))
-                }
-                helpText="Optional remarks stored in membership audit trail"
+              <input
+                type="date"
+                value={formData.startDate}
+                onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
+                className={inputClass}
               />
             </div>
-          </FormSection>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Valid Till (Auto)
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={
+                  calculatedEndDate
+                    ? new Date(calculatedEndDate).toLocaleDateString('en-GB')
+                    : '—'
+                }
+                className={`${inputClass} cursor-not-allowed bg-slate-100 text-slate-600`}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Notes (Optional)
+              </label>
+              <input
+                type="text"
+                value={formData.notes}
+                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                placeholder="Any remarks about enrollment or payment..."
+                className={inputClass}
+              />
+            </div>
+          </div>
         </div>
 
-        {/* Right Sticky Summary Column (4 cols on lg) */}
-        <div className="lg:col-span-4 lg:sticky lg:top-24 space-y-5">
-          <div className="bg-white/95 backdrop-blur-md rounded-2xl sm:rounded-3xl border border-slate-200 shadow-glass p-5 sm:p-6 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <FileText className="w-4 h-4 text-[#346CB0]" />
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Subscription Summary
-                </h4>
-              </div>
-              <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
-                NEW ENROLLMENT
-              </span>
+        {/* Section 2: Pricing & Payment */}
+        <div className="overflow-hidden rounded-xl border border-[#d7e4f6] bg-white shadow-sm">
+          <div className="bg-white px-6 pb-2.5 pt-4">
+            <h3 className="border-l-4 border-[#3867b7] pl-3 text-[18px] font-bold tracking-tight text-slate-950">
+              Pricing &amp; Payment
+            </h3>
+          </div>
+
+          <div className="grid grid-cols-1 gap-x-5 gap-y-4 px-6 pb-6 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Plan Base Price (₹)
+              </label>
+              <input
+                type="text"
+                readOnly
+                value={`₹${basePrice.toLocaleString('en-IN')}`}
+                className={`${inputClass} cursor-not-allowed bg-slate-100 text-slate-700 font-semibold`}
+              />
             </div>
 
-            {/* Member Snapshot */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Subscriber
-              </span>
-              <p className="text-xs font-bold text-slate-900 truncate">
-                {selectedMember ? selectedMember.fullName : 'No member selected'}
-              </p>
-              {selectedMember && (
-                <p className="text-[10px] text-slate-500 font-mono">
-                  {selectedMember.memberCode} &bull; {selectedMember.phone}
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Discount Amount (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={basePrice}
+                value={formData.discountAmount}
+                onChange={(e) => handleDiscountChange(Number(e.target.value))}
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Amount Paid Now (₹)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={formData.finalAmount}
+                value={formData.initialPaymentAmount}
+                onChange={(e) =>
+                  setFormData({ ...formData, initialPaymentAmount: Number(e.target.value) })
+                }
+                className={inputClass}
+              />
+              {errors.initialPaymentAmount && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-600">
+                  {errors.initialPaymentAmount}
                 </p>
               )}
             </div>
 
-            {/* Plan Snapshot */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Selected Plan
-              </span>
-              <p className="text-xs font-bold text-slate-900 truncate">
-                {selectedPlan ? selectedPlan.name : 'No plan selected'}
-              </p>
-              {selectedPlan && (
-                <p className="text-[10px] text-slate-500 font-mono">
-                  {selectedPlan.durationValue} {selectedPlan.durationUnit} validity
-                </p>
-              )}
-            </div>
-
-            {/* Validity Dates Snapshot */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
-              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                Active Period
-              </span>
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
-                <span>{formData.startDate ? new Date(formData.startDate).toLocaleDateString('en-GB') : '--'}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                <span className="text-[#2563EB]">
-                  {calculatedEndDate ? new Date(calculatedEndDate).toLocaleDateString('en-GB') : '--'}
-                </span>
-              </div>
-            </div>
-
-            {/* Financial Ledger */}
-            <div className="pt-2 border-t border-slate-100 space-y-2 text-xs">
-              <div className="flex items-center justify-between text-slate-500">
-                <span>Base Plan Price:</span>
-                <span className="font-semibold text-slate-800">
-                  ₹{Number(selectedPlan?.price || 0).toLocaleString('en-IN')}
-                </span>
-              </div>
-
-              {formData.discountAmount > 0 && (
-                <div className="flex items-center justify-between text-rose-600 font-medium">
-                  <span>Promotional Discount:</span>
-                  <span>-₹{Number(formData.discountAmount).toLocaleString('en-IN')}</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between text-slate-900 font-bold pt-1 border-t border-slate-100">
-                <span>Agreed Total:</span>
-                <span className="text-sm font-extrabold text-[#2563EB]">
-                  ₹{Number(formData.finalAmount).toLocaleString('en-IN')}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between text-emerald-700 font-semibold pt-1">
-                <span>Amount Paid Now:</span>
-                <span>₹{Number(formData.initialPaymentAmount).toLocaleString('en-IN')}</span>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-slate-500">Pending Balance:</span>
-                <span
-                  className={`font-bold px-2 py-0.5 rounded-md text-[11px] ${
-                    pendingAmount === 0
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
-                  }`}
-                >
-                  {pendingAmount === 0 ? 'Fully Paid' : `₹${pendingAmount.toLocaleString('en-IN')} Due`}
-                </span>
-              </div>
-            </div>
-
-            {/* Action Button */}
-            <div className="pt-3">
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all duration-150 flex items-center justify-center space-x-2 cursor-pointer disabled:opacity-50"
+            <div>
+              <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                Payment Mode
+              </label>
+              <select
+                value={formData.initialPaymentMethod}
+                onChange={(e) =>
+                  setFormData({ ...formData, initialPaymentMethod: e.target.value as any })
+                }
+                className={`${inputClass} cursor-pointer`}
               >
-                <Save className="w-4 h-4 stroke-[2.25]" />
-                <span>{isSubmitting ? 'Subscribing...' : 'Confirm Subscription'}</span>
-              </button>
+                <option value="upi">UPI (GPay / PhonePe)</option>
+                <option value="cash">Cash</option>
+                <option value="card">Card</option>
+                <option value="bank_transfer">Bank Transfer</option>
+              </select>
+            </div>
+
+            {formData.initialPaymentAmount > 0 && (
+              <div className="sm:col-span-2">
+                <label className="block text-[12px] font-semibold text-slate-700 mb-1.5">
+                  Transaction / Reference # (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={formData.paymentReference}
+                  onChange={(e) =>
+                    setFormData({ ...formData, paymentReference: e.target.value })
+                  }
+                  placeholder="e.g. UPI-4982390234"
+                  className={inputClass}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-[#d7e4f6] border-t border-[#d7e4f6] bg-slate-50/70 px-6 py-3">
+            <div className="pr-4">
+              <span className="block text-[11px] font-semibold text-slate-500">Base Price</span>
+              <span className="text-[13px] font-bold text-slate-900">
+                ₹{basePrice.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className="px-4">
+              <span className="block text-[11px] font-semibold text-slate-500">Discount</span>
+              <span className="text-[13px] font-bold text-rose-600">
+                -₹{Number(formData.discountAmount || 0).toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className="px-4">
+              <span className="block text-[11px] font-semibold text-slate-500">Final Payable</span>
+              <span className="text-[13px] font-bold text-[#3867b7]">
+                ₹{formData.finalAmount.toLocaleString('en-IN')}
+              </span>
+            </div>
+            <div className="pl-4">
+              <span className="block text-[11px] font-semibold text-slate-500">Balance Due</span>
+              <span
+                className={`text-[13px] font-bold ${
+                  pendingAmount > 0 ? 'text-amber-700' : 'text-emerald-700'
+                }`}
+              >
+                ₹{pendingAmount.toLocaleString('en-IN')}
+              </span>
             </div>
           </div>
         </div>

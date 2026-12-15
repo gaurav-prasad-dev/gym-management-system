@@ -254,37 +254,53 @@ export class MembershipsService {
   async deletePlan(gymId: string, planId: string, actorUserId: string, ipAddress?: string) {
     const plan = await prisma.membershipPlan.findFirst({
       where: { id: planId, gymId },
+      include: {
+        _count: {
+          select: {
+            memberships: true,
+          },
+        },
+      },
     });
 
     if (!plan) {
       throw new AppError('Membership plan not found', 404, 'PLAN_NOT_FOUND');
     }
 
-    // Set to inactive so historical records remain valid
-    const updated = await prisma.$transaction(async (tx) => {
-      const res = await tx.membershipPlan.update({
+    if (plan._count.memberships > 0) {
+      throw new AppError(
+        'Cannot delete a membership plan with existing member subscriptions. Deactivate the plan instead.',
+        409,
+        'PLAN_HAS_SUBSCRIPTIONS'
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.membershipPlan.delete({
         where: { id: planId },
-        data: { status: 'inactive' },
       });
 
       await auditService.log(
         {
           gymId,
           userId: actorUserId,
-          action: 'deactivate_membership_plan',
+          action: 'delete_membership_plan',
           entityType: 'membership_plan',
           entityId: planId,
-          oldValues: { status: plan.status },
-          newValues: { status: 'inactive' },
+          oldValues: {
+            name: plan.name,
+            price: plan.price,
+            durationValue: plan.durationValue,
+            durationUnit: plan.durationUnit,
+            status: plan.status,
+          },
           ipAddress,
         },
         tx
       );
-
-      return res;
     });
 
-    return updated;
+    return { id: planId, deleted: true };
   }
 
   async getSubscriptions(gymId: string, query: SubscriptionsQuery) {

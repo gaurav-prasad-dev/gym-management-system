@@ -88,7 +88,7 @@ export class MembershipsController {
       const planId = req.params.id as string;
       const ipAddress = req.ip;
       const result = await membershipsService.deletePlan(gymId, planId, actorUserId, ipAddress);
-      sendSuccess(res, 'Membership plan deactivated successfully', result);
+      sendSuccess(res, 'Membership plan deleted successfully', result);
     } catch (error) {
       next(error);
     }

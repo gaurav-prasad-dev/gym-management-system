@@ -36,6 +36,22 @@ export interface StatPill {
   onClick?: () => void;
 }
 
+export interface BulkActionItem {
+  key: string;
+  label: string;
+  icon?: React.ReactNode;
+  tone?: 'default' | 'slate' | 'success' | 'warning' | 'danger' | 'primary';
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+export interface SegmentedTabItem {
+  key: string;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}
+
 export interface DataTableProps<T> {
   title?: string;
   subtitle?: string;
@@ -44,6 +60,7 @@ export interface DataTableProps<T> {
     label: string;
     onClick: () => void;
   };
+  segmentedTabs?: SegmentedTabItem[];
   totalCountText?: string;
   columns: ColumnDef<T>[];
   data: T[];
@@ -70,11 +87,16 @@ export interface DataTableProps<T> {
   onSelectAll?: (checked: boolean) => void;
   onSelectRow?: (id: string, checked: boolean) => void;
   getRowId?: (row: T) => string;
+  bulkActions?: BulkActionItem[];
+  bulkActionLabel?: string | ((count: number) => string);
+  bulkActionLoading?: boolean;
+  onClearSelection?: () => void;
   onExport?: () => void;
   extraHeaderActions?: React.ReactNode;
   activityPanel?: React.ReactNode;
   hasActiveActivityFilter?: boolean;
   inlineHeaderSubtitle?: boolean;
+  statPillsPosition?: 'right' | 'below';
 }
 
 export function DataTable<T>({
@@ -82,6 +104,7 @@ export function DataTable<T>({
   subtitle,
   statPills = [],
   primaryAction,
+  segmentedTabs = [],
   totalCountText,
   columns,
   data,
@@ -101,22 +124,41 @@ export function DataTable<T>({
   onSelectAll,
   onSelectRow,
   getRowId,
+  bulkActions = [],
+  bulkActionLabel,
+  bulkActionLoading = false,
+  onClearSelection,
   onExport,
   extraHeaderActions,
   activityPanel,
   hasActiveActivityFilter = false,
   inlineHeaderSubtitle = false,
+  statPillsPosition = 'right',
 }: DataTableProps<T>) {
   const [showFilters, setShowFilters] = useState<boolean>(true);
   const [showActivityPanel, setShowActivityPanel] = useState<boolean>(false);
   const [showColumnsMenu, setShowColumnsMenu] = useState<boolean>(false);
   const [hiddenColumnKeys, setHiddenColumnKeys] = useState<string[]>([]);
   const columnsMenuRef = useRef<HTMLDivElement>(null);
+  const headerCheckboxRef = useRef<HTMLInputElement>(null);
 
   const visibleColumns = columns.filter((col) => !hiddenColumnKeys.includes(col.key));
-  const allSelected = data.length > 0 && selectedIds.length === data.length;
+  const visibleRowIds = data.map((row, idx) =>
+    getRowId ? getRowId(row) : (row as any).id || String(idx)
+  );
+  const selectedIdSet = new Set(selectedIds);
+  const allSelected =
+    visibleRowIds.length > 0 && visibleRowIds.every((id) => selectedIdSet.has(id));
+  const someSelected =
+    visibleRowIds.some((id) => selectedIdSet.has(id)) && !allSelected;
   const isFilterable = visibleColumns.some((c) => c.filterable);
   const activeFilterCount = Object.values(columnFilters).filter((v) => v && v.trim() !== '').length;
+
+  useEffect(() => {
+    if (headerCheckboxRef.current) {
+      headerCheckboxRef.current.indeterminate = someSelected;
+    }
+  }, [someSelected]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -134,6 +176,23 @@ export function DataTable<T>({
     setHiddenColumnKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
     );
+  };
+
+  const getBulkToneClass = (tone: BulkActionItem['tone'] = 'default') => {
+    switch (tone) {
+      case 'slate':
+        return 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-800';
+      case 'success':
+        return 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100';
+      case 'warning':
+        return 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100';
+      case 'danger':
+        return 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100';
+      case 'primary':
+        return 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100';
+      default:
+        return 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
+    }
   };
 
   const getPillStyle = (color?: string, active?: boolean) => {
@@ -162,130 +221,169 @@ export function DataTable<T>({
     return Array.from({ length: 5 }, (_, i) => start + i);
   };
 
+  const renderStatPills = () =>
+    statPills.map((pill, idx) => {
+      const Tag = pill.onClick ? 'button' : 'div';
+      return (
+        <Tag
+          key={idx}
+          type={pill.onClick ? 'button' : undefined}
+          onClick={pill.onClick}
+          className={`inline-flex h-8.5 items-center space-x-1.5 px-3 py-1.5 rounded-lg border text-[11.5px] font-bold shadow-2xs transition-all ${getPillStyle(
+            pill.color,
+            pill.active
+          )} ${pill.onClick ? 'cursor-pointer hover:opacity-90 active:scale-[0.98]' : ''}`}
+        >
+          {pill.icon ? (
+            <span className="shrink-0 flex items-center">{pill.icon}</span>
+          ) : (
+            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
+          )}
+          <span>{pill.label}</span>
+          <span className="text-[12px] font-extrabold ml-0.5 tabular-nums">{pill.count}</span>
+        </Tag>
+      );
+    });
+
   return (
-    <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-[0_2px_12px_rgba(15,23,42,0.04)] overflow-hidden">
-      {/* 1. Top Header Section (Matching onefincorp ERP style) */}
+    <div className="space-y-3">
+      {/* 1. Top Page Header Bar (Matching /sales/b2c onefincorp ERP style) */}
       {title && (
-        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white">
-          <div
-            className={
-              inlineHeaderSubtitle
-                ? 'flex flex-col sm:flex-row sm:items-baseline sm:gap-3'
-                : 'space-y-0.5'
-            }
-          >
-            <h1 className="text-xl sm:text-[22px] font-bold text-[#0F172A] tracking-tight leading-snug">
-              {title}
-            </h1>
-            {subtitle && (
-              <p className="text-xs text-[#64748B] font-normal leading-relaxed">{subtitle}</p>
-            )}
-          </div>
+        <div className="space-y-2.5 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={
+                inlineHeaderSubtitle
+                  ? 'flex flex-wrap items-baseline gap-2.5'
+                  : 'space-y-0.5'
+              }
+            >
+              <h1 className="text-[22px] font-bold text-slate-900 tracking-tight leading-snug">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="text-[12.5px] text-slate-500 font-normal leading-relaxed">{subtitle}</p>
+              )}
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {statPills.map((pill, idx) => {
-              const Tag = pill.onClick ? 'button' : 'div';
-              return (
-                <Tag
-                  key={idx}
-                  type={pill.onClick ? 'button' : undefined}
-                  onClick={pill.onClick}
-                  className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${getPillStyle(
-                    pill.color,
-                    pill.active
-                  )} ${pill.onClick ? 'cursor-pointer hover:opacity-90 active:scale-[0.98]' : ''}`}
+            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+              {statPillsPosition === 'right' && renderStatPills()}
+
+              {extraHeaderActions}
+
+              {primaryAction && (
+                <button
+                  type="button"
+                  onClick={primaryAction.onClick}
+                  className="inline-flex h-8.5 items-center space-x-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white text-[12px] font-bold shadow-xs transition-all duration-150 cursor-pointer"
                 >
-                  {pill.icon ? (
-                    <span className="shrink-0 flex items-center">{pill.icon}</span>
-                  ) : (
-                    <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
-                  )}
-                  <span>{pill.label}</span>
-                  <span className="font-bold ml-0.5 tabular-nums">{pill.count}</span>
-                </Tag>
-              );
-            })}
-
-            {primaryAction && (
-              <button
-                type="button"
-                onClick={primaryAction.onClick}
-                className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] active:scale-[0.98] text-white text-xs font-semibold shadow-sm transition-all duration-150 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>{primaryAction.label.replace(/^\+\s*/, '')}</span>
-              </button>
-            )}
-
-            {extraHeaderActions}
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>{primaryAction.label.replace(/^\+\s*/, '')}</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {statPillsPosition === 'below' && statPills.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {renderStatPills()}
+            </div>
+          )}
         </div>
       )}
 
+      {/* Main Table Card */}
+      <div className="bg-white rounded-xl border border-slate-200/90 shadow-[0_2px_12px_rgba(15,23,42,0.05)] overflow-hidden min-h-[calc(100vh-8.5rem)] flex flex-col">
       {/* 2. Action Toolbar Section */}
-      <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#FAFBFD] flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Total Pill, Search Input, Activity, Filters */}
+      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2.5">
+        {/* Left: Segmented Tabs, Total Pill, Search Input, Activity, Filters */}
         <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+          {segmentedTabs.length > 0 && (
+            <div className="flex h-8 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white">
+              {segmentedTabs.map((tab, idx) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={tab.onClick}
+                  className={`px-3 text-[11px] font-bold transition-colors cursor-pointer ${
+                    idx < segmentedTabs.length - 1 ? 'border-r border-slate-200' : ''
+                  } ${
+                    tab.active
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           {totalCountText && (
-            <div className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-[#EEF4FF] text-[#2563EB] text-xs font-semibold border border-[#DBEAFE]">
+            <div className="inline-flex h-8 items-center space-x-1.5 px-2.5 rounded-lg bg-blue-50/60 text-blue-700 text-[11px] font-bold border border-blue-100 shrink-0">
               <FileText className="w-3.5 h-3.5 shrink-0" />
               <span>{totalCountText}</span>
             </div>
           )}
 
-          <div className="relative flex-1 min-w-[200px] max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8]" />
+          <div className="relative flex-1 min-w-[200px] max-w-xs">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={searchValue}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
-              className="w-full pl-8 pr-3 py-1.5 bg-white border border-[#E2E8F0] rounded-lg text-xs text-[#0F172A] placeholder-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/15 focus:border-[#2563EB] transition-all"
+              className="h-8 w-full pl-9 pr-8 bg-white border border-slate-200 rounded-lg text-[12px] font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-slate-200 focus:border-slate-400 transition-all"
             />
+            {searchValue && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                title="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <button
             type="button"
             onClick={() => setShowActivityPanel((prev) => !prev)}
-            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+            className={`inline-flex h-8 items-center space-x-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
               showActivityPanel || hasActiveActivityFilter
-                ? 'bg-[#EEF4FF] border-[#93C5FD] text-[#2563EB]'
-                : 'text-[#334155] bg-white border-[#E2E8F0] hover:bg-slate-50'
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'text-slate-700 bg-white border-slate-200 shadow-2xs hover:bg-slate-50'
             }`}
           >
-            <Activity className="w-3.5 h-3.5 text-[#2563EB]" />
+            <Activity className="w-3.5 h-3.5" />
             <span>Activity</span>
             {hasActiveActivityFilter && (
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => setShowFilters((prev) => !prev)}
-            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
-              showFilters
-                ? 'bg-[#EEF4FF] border-[#93C5FD] text-[#2563EB]'
-                : 'bg-white border-[#E2E8F0] text-[#334155] hover:bg-slate-50'
+            className={`inline-flex h-8 items-center space-x-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+              showFilters || activeFilterCount > 0
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'bg-white border-slate-200 text-slate-700 shadow-2xs hover:bg-slate-50'
             }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#2563EB]" />
-            <span>Filters</span>
-            {activeFilterCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full bg-[#2563EB] text-white text-[10px] font-bold">
-                {activeFilterCount}
-              </span>
-            )}
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
           </button>
 
-          {activeFilterCount > 0 && onClearFilters && (
+          {(activeFilterCount > 0 || searchValue) && onClearFilters && (
             <button
               type="button"
               onClick={onClearFilters}
-              className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer"
+              className="inline-flex h-8 items-center space-x-1 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-2xs transition-colors cursor-pointer"
             >
-              <X className="w-3 h-3" />
-              <span>Clear</span>
+              <X className="w-3.5 h-3.5 text-slate-400" />
+              <span>Clear Filters</span>
             </button>
           )}
         </div>
@@ -296,9 +394,9 @@ export function DataTable<T>({
             <button
               type="button"
               onClick={onExport}
-              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-[#334155] bg-white border border-[#E2E8F0] hover:bg-slate-50 transition-all cursor-pointer"
+              className="inline-flex h-8 items-center space-x-1.5 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 bg-white border border-slate-200 shadow-2xs hover:bg-slate-50 transition-all cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-[#475569]" />
+              <Download className="w-3.5 h-3.5 text-slate-500" />
               <span>Export</span>
             </button>
           )}
@@ -306,13 +404,13 @@ export function DataTable<T>({
           <button
             type="button"
             onClick={() => setShowColumnsMenu((prev) => !prev)}
-            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer ${
+            className={`inline-flex h-8 items-center space-x-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
               showColumnsMenu || hiddenColumnKeys.length > 0
-                ? 'bg-[#EEF4FF] border-[#93C5FD] text-[#2563EB]'
-                : 'text-[#334155] bg-white border-[#E2E8F0] hover:bg-slate-50'
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'text-slate-700 bg-white border-slate-200 shadow-2xs hover:bg-slate-50'
             }`}
           >
-            <Columns3 className="w-3.5 h-3.5 text-[#475569]" />
+            <Columns3 className="w-3.5 h-3.5" />
             <span>Columns</span>
           </button>
 
@@ -383,26 +481,80 @@ export function DataTable<T>({
         </div>
       )}
 
+      {/* 2c. Bulk Selection Action Bar (shown when checkboxes are selected) */}
+      {selectedIds.length > 0 && (bulkActions.length > 0 || onClearSelection) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2">
+          <span className="rounded-md bg-[#0F172A] px-2.5 py-1 text-[12px] font-bold text-white tabular-nums">
+            {selectedIds.length}{' '}
+            {typeof bulkActionLabel === 'function'
+              ? bulkActionLabel(selectedIds.length)
+              : bulkActionLabel || 'selected'}
+          </span>
+
+          {bulkActions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {bulkActions.map((action) => {
+                const isDisabled = bulkActionLoading || action.disabled;
+                return (
+                  <button
+                    key={action.key}
+                    type="button"
+                    onClick={action.onClick}
+                    disabled={isDisabled}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-semibold transition-all cursor-pointer disabled:cursor-not-allowed ${
+                      isDisabled
+                        ? 'border-slate-200 bg-slate-50 text-slate-400 opacity-60'
+                        : getBulkToneClass(action.tone)
+                    }`}
+                  >
+                    {action.icon && (
+                      <span className="flex h-3.5 w-3.5 items-center justify-center">
+                        {action.icon}
+                      </span>
+                    )}
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {onClearSelection && (
+            <button
+              type="button"
+              onClick={onClearSelection}
+              disabled={bulkActionLoading}
+              className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-slate-600 transition-all hover:bg-slate-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Clear</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 3. Data Table */}
-      <div className="overflow-x-auto bg-white">
-        <table className="w-full text-left border-collapse border-spacing-0 text-xs">
+      <div className="flex-1 overflow-x-auto bg-white">
+        <table className="w-full text-left border-collapse border-spacing-0 text-[12.5px]">
           {/* Header Row */}
           <thead>
             <tr className="bg-[#F8FAFC] text-[#475569] font-semibold text-[11px] tracking-wide">
               {onSelectAll && (
                 <th className="py-2.5 px-3 w-11 text-center border-b border-r border-[#E2E8F0]">
                   <input
+                    ref={headerCheckboxRef}
                     type="checkbox"
                     checked={allSelected}
                     onChange={(e) => onSelectAll(e.target.checked)}
-                    className="rounded border-slate-300 text-[#2563EB] focus:ring-0 cursor-pointer"
+                    aria-label="Select all visible records"
+                    className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer"
                   />
                 </th>
               )}
               {visibleColumns.map((col, idx) => (
                 <th
                   key={col.key}
-                  className={`py-2.5 px-3.5 border-b border-r border-[#E2E8F0] whitespace-nowrap ${
+                  className={`py-3 px-4 border-b border-r border-[#E2E8F0] whitespace-nowrap ${
                     idx === visibleColumns.length - 1 ? 'border-r-0' : ''
                   } ${col.width ? col.width : ''} ${
                     col.sortable ? 'cursor-pointer hover:text-[#0F172A] select-none hover:bg-slate-100/70' : ''
@@ -508,19 +660,23 @@ export function DataTable<T>({
                     }`}
                   >
                     {onSelectRow && (
-                      <td className="py-2.5 px-3 text-center border-b border-r border-[#E2E8F0]">
+                      <td
+                        className="py-2.5 px-3 text-center border-b border-r border-[#E2E8F0]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <input
                           type="checkbox"
                           checked={isChecked}
                           onChange={(e) => onSelectRow(rowId, e.target.checked)}
-                          className="rounded border-slate-300 text-[#2563EB] focus:ring-0 cursor-pointer"
+                          aria-label={`Select row ${rowId}`}
+                          className="h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20 cursor-pointer"
                         />
                       </td>
                     )}
                     {visibleColumns.map((col, colIdx) => (
                       <td
                         key={col.key}
-                        className={`py-2.5 px-3.5 border-b border-r border-[#E2E8F0] ${
+                        className={`py-3 px-4 border-b border-r border-[#E2E8F0] ${
                           colIdx === visibleColumns.length - 1 ? 'border-r-0' : ''
                         } font-normal align-middle`}
                       >
@@ -537,7 +693,7 @@ export function DataTable<T>({
 
       {/* 4. Pagination Footer */}
       {pagination && (
-        <div className="border-t border-[#E2E8F0] px-4 py-3 bg-white flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748B]">
+        <div className="mt-auto border-t border-[#E2E8F0] px-4 py-3 bg-slate-50/50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#64748B]">
           <div className="flex items-center space-x-3">
             <div className="flex items-center space-x-2">
               <span className="font-semibold text-[11px] uppercase tracking-wider text-[#94A3B8]">
@@ -605,6 +761,7 @@ export function DataTable<T>({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

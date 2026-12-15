@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { Breadcrumbs } from '../../components/common/Breadcrumbs';
+import { ActivityTimeline, ActivityTimelineItem } from '../../components/common/ActivityTimeline';
 import {
   ChevronLeft,
   Edit2,
@@ -31,6 +32,8 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
+  Search,
+  History,
 } from 'lucide-react';
 
 interface GymBranch {
@@ -127,6 +130,7 @@ interface TimelineItem {
   action: string;
   entityType: string;
   entityId?: string | null;
+  oldValues?: any;
   newValues?: any;
   createdAt: string;
   user?: { id: string; fullName: string } | null;
@@ -207,6 +211,10 @@ export const MemberDetailPage: React.FC = () => {
 
   // Attendance Date Filter
   const [attendanceFilter, setAttendanceFilter] = useState<'all' | 'today' | 'this_week' | 'this_month'>('all');
+
+  // History Tab Filter
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('ALL');
 
   // Modals
   const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
@@ -569,6 +577,207 @@ export const MemberDetailPage: React.FC = () => {
   // Derived helpers
   const initials = `${member.firstName?.[0] || ''}${member.lastName?.[0] || ''}`.toUpperCase();
   const activeMembership = member.memberships.find((m) => m.status === 'active' || m.status === 'frozen');
+  const memberInvoices = member.invoices || [];
+  const allFreezePeriods = member.memberships.flatMap((m) =>
+    (m.freezePeriods || []).map((fp) => ({
+      ...fp,
+      membershipCode: m.membershipCode,
+      planNameSnapshot: m.planNameSnapshot,
+    }))
+  );
+
+  // History tab filtered datasets
+  const historyTerm = historySearch.trim().toLowerCase();
+  const filteredHistoryMemberships = member.memberships.filter((mem) => {
+    const paidSum = (mem.payments || [])
+      .filter((p) => p.status === 'successful')
+      .reduce((sum, p) => sum + Number(p.amount), 0);
+    const finalAmt = Number(mem.finalAmount);
+    const payStatus =
+      paidSum >= finalAmt && finalAmt > 0
+        ? 'PAID'
+        : paidSum > 0
+        ? 'PARTIAL'
+        : 'PENDING';
+
+    const matchesStatus =
+      historyStatusFilter === 'ALL' ||
+      mem.status.toUpperCase() === historyStatusFilter ||
+      payStatus === historyStatusFilter;
+
+    const matchesSearch =
+      !historyTerm ||
+      [mem.membershipCode, mem.planNameSnapshot, mem.schemeNameSnapshot || '']
+        .some((v) => v.toLowerCase().includes(historyTerm));
+
+    return matchesStatus && matchesSearch;
+  });
+
+  const filteredHistoryInvoices = memberInvoices.filter((inv) => {
+    const matchesStatus =
+      historyStatusFilter === 'ALL' ||
+      inv.effectiveStatus.toUpperCase() === historyStatusFilter ||
+      (historyStatusFilter === 'PARTIAL' && inv.effectiveStatus === 'PARTIALLY_PAID') ||
+      (historyStatusFilter === 'PENDING' && inv.outstandingAmount > 0);
+
+    const matchesSearch =
+      !historyTerm ||
+      [
+        inv.invoiceNumber,
+        inv.membership?.membershipCode || '',
+        inv.membership?.planNameSnapshot || '',
+      ].some((v) => v.toLowerCase().includes(historyTerm));
+
+    return matchesStatus && matchesSearch;
+  });
+
+  const filteredHistoryPayments = member.payments.filter((pay) => {
+    const matchesStatus =
+      historyStatusFilter === 'ALL' ||
+      (historyStatusFilter === 'PAID' && pay.status === 'successful') ||
+      pay.status.toUpperCase() === historyStatusFilter;
+
+    const matchesSearch =
+      !historyTerm ||
+      [
+        pay.receiptNumber,
+        pay.paymentMethod,
+        pay.transactionReference || '',
+        pay.membership?.planNameSnapshot || '',
+        pay.membership?.membershipCode || '',
+      ].some((v) => v.toLowerCase().includes(historyTerm));
+
+    return matchesStatus && matchesSearch;
+  });
+
+  const totalBilledValue =
+    memberInvoices.length > 0
+      ? memberInvoices
+          .filter((i) => i.effectiveStatus !== 'CANCELLED' && i.effectiveStatus !== 'VOID')
+          .reduce((sum, i) => sum + Number(i.totalAmount || 0), 0)
+      : member.memberships.reduce((sum, m) => sum + Number(m.finalAmount || 0), 0);
+
+  // Build Activity Timeline items (matching reference ERP Activity feed)
+  const formatTimelineItem = (event: TimelineItem): ActivityTimelineItem => {
+    const actor = event.user?.fullName || 'Staff / System';
+    const actionKey = event.action.toLowerCase();
+    const nv = event.newValues || {};
+    const ov = event.oldValues || {};
+
+    let title = event.action
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    let detail = `By ${actor}`;
+    let icon: React.ReactNode = <Edit2 className="h-3.5 w-3.5" />;
+    let tone = 'bg-blue-600';
+
+    if (actionKey.includes('create_member') || actionKey.includes('register')) {
+      title = 'Member profile registered';
+      detail = `${nv.memberCode ? `ID ${nv.memberCode} · ` : ''}By ${actor}`;
+      icon = <UserCheck className="h-3.5 w-3.5" />;
+      tone = 'bg-slate-900';
+    } else if (actionKey.includes('activate_member') || actionKey.includes('restore_member')) {
+      title = actionKey.includes('restore') ? 'Member restored' : 'Member activated';
+      detail = ov.status
+        ? `Changed from "${ov.status}" to "${nv.status || 'active'}" · By ${actor}`
+        : `Updated to "active" · By ${actor}`;
+      icon = <CheckCircle2 className="h-3.5 w-3.5" />;
+      tone = 'bg-emerald-600';
+    } else if (actionKey.includes('deactivate_member') || actionKey.includes('archive_member')) {
+      title = actionKey.includes('archive') ? 'Member archived' : 'Member deactivated';
+      detail = ov.status
+        ? `Changed from "${ov.status}" to "${nv.status || 'inactive'}" · By ${actor}`
+        : `Updated status · By ${actor}`;
+      icon = <AlertCircle className="h-3.5 w-3.5" />;
+      tone = 'bg-rose-600';
+    } else if (actionKey.includes('freeze')) {
+      title = actionKey.includes('unfreeze') ? 'Membership unfrozen' : 'Membership frozen';
+      detail = `${nv.reason ? `${nv.reason} · ` : ''}By ${actor}`;
+      icon = <Snowflake className="h-3.5 w-3.5" />;
+      tone = 'bg-sky-500';
+    } else if (actionKey.includes('membership') || actionKey.includes('plan')) {
+      title = actionKey.includes('renew')
+        ? 'Membership renewed'
+        : actionKey.includes('change')
+        ? 'Membership plan changed'
+        : 'Membership assigned';
+      const planLabel = nv.planName || nv.plan || nv.planNameSnapshot;
+      detail = `${planLabel ? `Plan: ${planLabel} · ` : ''}${
+        nv.finalAmount ? `₹${Number(nv.finalAmount).toLocaleString('en-IN')} · ` : ''
+      }By ${actor}`;
+      icon = <Dumbbell className="h-3.5 w-3.5" />;
+      tone = 'bg-emerald-600';
+    } else if (actionKey.includes('payment')) {
+      title = 'Payment recorded';
+      detail = `${nv.amount ? `₹${Number(nv.amount).toLocaleString('en-IN')}` : 'Payment'}${
+        nv.paymentMethod ? ` (${String(nv.paymentMethod).toUpperCase()})` : ''
+      } · By ${actor}`;
+      icon = <Receipt className="h-3.5 w-3.5" />;
+      tone = 'bg-violet-600';
+    } else if (actionKey.includes('attendance')) {
+      title = 'Attendance marked';
+      detail = `${nv.method ? `Via ${nv.method} · ` : ''}By ${actor}`;
+      icon = <Clock className="h-3.5 w-3.5" />;
+      tone = 'bg-amber-500';
+    } else if (ov.status && nv.status && ov.status !== nv.status) {
+      detail = `Changed from "${ov.status}" to "${nv.status}" · By ${actor}`;
+    }
+
+    return {
+      id: event.id,
+      title,
+      detail,
+      date: event.createdAt,
+      icon,
+      tone,
+    };
+  };
+
+  const activityItems: ActivityTimelineItem[] = [
+    ...member.timeline.map(formatTimelineItem),
+    {
+      id: 'system-opened',
+      icon: <Phone className="h-3.5 w-3.5" />,
+      tone: 'bg-sky-500',
+      title: `Member profile opened for ${member.fullName}`,
+      detail: `Mobile ${member.phone} · Email ${member.email || '—'}`,
+      date: member.updatedAt || member.createdAt,
+    },
+    {
+      id: 'system-membership',
+      icon: <Dumbbell className="h-3.5 w-3.5" />,
+      tone: 'bg-emerald-500',
+      title: activeMembership
+        ? `Current plan: ${activeMembership.planNameSnapshot}`
+        : 'Membership plan pending',
+      detail: activeMembership
+        ? `Valid till ${new Date(activeMembership.endDate).toLocaleDateString('en-GB')} · Paid ₹${member.summary.totalPayments.toLocaleString('en-IN')}`
+        : 'Assign a membership plan from the Membership tab',
+      date: member.createdAt,
+    },
+    {
+      id: 'system-fitness',
+      icon: <ShieldCheck className="h-3.5 w-3.5" />,
+      tone: 'bg-slate-900',
+      title:
+        member.fitnessGoal || member.emergencyContactName
+          ? 'Fitness & emergency profile available'
+          : 'Fitness & emergency details pending',
+      detail:
+        [member.fitnessGoal, member.emergencyContactName].filter(Boolean).join(' · ') ||
+        'Add fitness goals or emergency contact from Edit Profile',
+      date: member.createdAt,
+    },
+    {
+      id: 'system-created',
+      icon: <UserCheck className="h-3.5 w-3.5 text-slate-700" />,
+      tone: 'bg-slate-200 text-slate-700',
+      title: `${member.fullName} was added to members`,
+      detail:
+        [member.city, member.state].filter(Boolean).join(', ') || 'Location details pending',
+      date: member.createdAt,
+    },
+  ];
 
   // Age calculation
   const computeAge = (dobString?: string | null) => {
@@ -942,7 +1151,7 @@ export const MemberDetailPage: React.FC = () => {
                   : 'text-[#84909D] hover:text-[#303943] hover:bg-slate-50'
               }`}
             >
-              <CreditCard className="w-4 h-4" />
+              <History className="w-4 h-4" />
               <span>5. History</span>
             </button>
           </div>
@@ -1935,76 +2144,421 @@ export const MemberDetailPage: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 5: HISTORY TAB (CHRONOLOGICAL TIMELINE) */}
+          {/* TAB 5: HISTORY TAB (STRUCTURED MEMBER HISTORY WITH KPI CARDS, FILTERS & TABLES) */}
           {activeTab === 'history' && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div>
-                  <h3 className="text-sm font-bold text-[#303943]">Activity & Audit Timeline</h3>
-                  <span className="text-[11px] text-[#84909D]">Immutable record of member lifecycle actions</span>
+            <div className="space-y-5">
+              {/* Section 1: Member Subscription & Billing History */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center space-x-2">
+                    <span className="w-6 h-6 rounded-lg bg-blue-100 text-[#346CB0] flex items-center justify-center font-bold text-xs">
+                      1
+                    </span>
+                    <h3 className="text-sm font-bold text-[#303943]">
+                      Member History ({member.memberships.length})
+                    </h3>
+                  </div>
+                  <span className="text-[11px] text-[#84909D] font-medium">
+                    Subscriptions, Invoices &amp; Financial Summary
+                  </span>
                 </div>
-                <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 text-xs font-bold border border-blue-200">
-                  {member.timeline.length} Events
-                </span>
+
+                {/* 4 Summary KPI Cards */}
+                <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-2xs">
+                    <p className="text-[11px] font-semibold text-slate-500">Total Plans</p>
+                    <p className="mt-0.5 text-[14px] font-bold text-blue-700 tabular-nums">
+                      {member.memberships.length}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-2xs">
+                    <p className="text-[11px] font-semibold text-slate-500">Invoice Value</p>
+                    <p className="mt-0.5 text-[14px] font-bold text-emerald-700 tabular-nums">
+                      {totalBilledValue > 0 ? `₹${totalBilledValue.toLocaleString('en-IN')}` : '—'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-2xs">
+                    <p className="text-[11px] font-semibold text-slate-500">Total Paid</p>
+                    <p className="mt-0.5 text-[14px] font-bold text-violet-700 tabular-nums">
+                      {member.summary.totalPayments > 0
+                        ? `₹${member.summary.totalPayments.toLocaleString('en-IN')}`
+                        : '—'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 shadow-2xs">
+                    <p className="text-[11px] font-semibold text-slate-500">Pending</p>
+                    <p className="mt-0.5 text-[14px] font-bold text-rose-700 tabular-nums">
+                      {member.summary.pendingAmount > 0
+                        ? `₹${member.summary.pendingAmount.toLocaleString('en-IN')}`
+                        : '—'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Search & Status Filter Bar */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      placeholder="Search plan, membership ID, invoice, receipt..."
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#346CB0]"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={historyStatusFilter}
+                      onChange={(e) => setHistoryStatusFilter(e.target.value)}
+                      className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-[#346CB0] cursor-pointer"
+                    >
+                      <option value="ALL">All Statuses</option>
+                      <option value="PAID">Paid</option>
+                      <option value="PARTIAL">Partial</option>
+                      <option value="PENDING">Pending</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="FROZEN">Frozen</option>
+                      <option value="EXPIRED">Expired</option>
+                    </select>
+                    {(historySearch || historyStatusFilter !== 'ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistorySearch('');
+                          setHistoryStatusFilter('ALL');
+                        }}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Subscription History Table */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                  <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Membership Subscriptions
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {historySearch || historyStatusFilter !== 'ALL'
+                        ? `${filteredHistoryMemberships.length} matching plans`
+                        : `${member.memberships.length} total plans`}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/60 border-b border-slate-200 text-[#64748B] font-semibold text-[11px]">
+                          <th className="py-2.5 px-3.5">Start Date</th>
+                          <th className="py-2.5 px-3.5">Code</th>
+                          <th className="py-2.5 px-3.5">Plan &amp; Scheme</th>
+                          <th className="py-2.5 px-3.5">Valid Till</th>
+                          <th className="py-2.5 px-3.5">Final Amount</th>
+                          <th className="py-2.5 px-3.5">Paid</th>
+                          <th className="py-2.5 px-3.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredHistoryMemberships.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-8 text-center text-xs text-slate-400">
+                              No membership history matches this search.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredHistoryMemberships.map((mem) => {
+                            const paidAmt = (mem.payments || [])
+                              .filter((p) => p.status === 'successful')
+                              .reduce((sum, p) => sum + Number(p.amount), 0);
+                            return (
+                              <tr key={mem.id} className="hover:bg-slate-50/80">
+                                <td className="py-2.5 px-3.5 font-medium text-slate-700 whitespace-nowrap">
+                                  {new Date(mem.startDate).toLocaleDateString('en-GB')}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-mono font-semibold text-[#2563EB] whitespace-nowrap">
+                                  {mem.membershipCode}
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  <div className="font-semibold text-slate-900">
+                                    {mem.planNameSnapshot}
+                                  </div>
+                                  {mem.schemeNameSnapshot && (
+                                    <div className="text-[11px] text-slate-500">
+                                      Scheme: {mem.schemeNameSnapshot}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-medium text-slate-700 whitespace-nowrap">
+                                  {new Date(mem.endDate).toLocaleDateString('en-GB')}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-semibold text-slate-900 whitespace-nowrap tabular-nums">
+                                  ₹{Number(mem.finalAmount).toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-2.5 px-3.5 font-semibold text-emerald-700 whitespace-nowrap tabular-nums">
+                                  ₹{paidAmt.toLocaleString('en-IN')}
+                                </td>
+                                <td className="py-2.5 px-3.5">
+                                  <StatusBadge status={mem.status} />
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
 
-              <div className="relative pl-6 space-y-6 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                {member.timeline.length === 0 ? (
-                  <p className="text-xs text-[#84909D] py-4">No activity history logged yet.</p>
-                ) : (
-                  member.timeline.map((event) => {
-                    const isReg = event.action.includes('register') || event.action.includes('create_member');
-                    const isMem = event.action.includes('membership');
-                    const isPay = event.action.includes('payment');
+              {/* Section 2: Invoice & Payment History */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center space-x-2">
+                    <span className="w-6 h-6 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs">
+                      2
+                    </span>
+                    <h3 className="text-sm font-bold text-[#303943]">
+                      Invoice &amp; Payment History ({filteredHistoryInvoices.length} Invoices ·{' '}
+                      {filteredHistoryPayments.length} Payments)
+                    </h3>
+                  </div>
+                </div>
 
-                    let iconColor = 'bg-blue-100 text-[#346CB0] border-blue-300';
-                    let IconComponent = CheckCircle2;
+                {/* Invoices Table */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                  <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Invoices
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/60 border-b border-slate-200 text-[#64748B] font-semibold text-[11px]">
+                          <th className="py-2.5 px-3.5">Issue Date</th>
+                          <th className="py-2.5 px-3.5">Invoice #</th>
+                          <th className="py-2.5 px-3.5">Plan</th>
+                          <th className="py-2.5 px-3.5">Total</th>
+                          <th className="py-2.5 px-3.5">Paid</th>
+                          <th className="py-2.5 px-3.5">Pending</th>
+                          <th className="py-2.5 px-3.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredHistoryInvoices.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-xs text-slate-400">
+                              No invoices found.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredHistoryInvoices.map((inv) => (
+                            <tr key={inv.id} className="hover:bg-slate-50/80">
+                              <td className="py-2.5 px-3.5 text-slate-700 whitespace-nowrap">
+                                {new Date(inv.issueDate).toLocaleDateString('en-GB')}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-mono font-semibold text-[#2563EB] whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/payments/invoices/${inv.id}`)}
+                                  className="hover:underline cursor-pointer"
+                                >
+                                  {inv.invoiceNumber}
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-3.5 font-medium text-slate-800">
+                                {inv.membership?.planNameSnapshot || '—'}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-semibold text-slate-900 tabular-nums">
+                                ₹{inv.totalAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-semibold text-emerald-700 tabular-nums">
+                                ₹{inv.paidAmount.toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-semibold text-rose-700 tabular-nums">
+                                {inv.outstandingAmount > 0
+                                  ? `₹${inv.outstandingAmount.toLocaleString('en-IN')}`
+                                  : '—'}
+                              </td>
+                              <td className="py-2.5 px-3.5">
+                                <StatusBadge status={inv.effectiveStatus} />
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
 
-                    if (isReg) {
-                      iconColor = 'bg-purple-100 text-purple-700 border-purple-300';
-                      IconComponent = User;
-                    } else if (isMem) {
-                      iconColor = 'bg-emerald-100 text-emerald-700 border-emerald-300';
-                      IconComponent = Dumbbell;
-                    } else if (isPay) {
-                      iconColor = 'bg-amber-100 text-amber-700 border-amber-300';
-                      IconComponent = Receipt;
-                    }
+                {/* Payments Table */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                  <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Payment Receipts
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/60 border-b border-slate-200 text-[#64748B] font-semibold text-[11px]">
+                          <th className="py-2.5 px-3.5">Date</th>
+                          <th className="py-2.5 px-3.5">Receipt #</th>
+                          <th className="py-2.5 px-3.5">Plan</th>
+                          <th className="py-2.5 px-3.5">Method</th>
+                          <th className="py-2.5 px-3.5">Amount</th>
+                          <th className="py-2.5 px-3.5">Status</th>
+                          <th className="py-2.5 px-3.5 text-right">Receipt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredHistoryPayments.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-xs text-slate-400">
+                              No payments found.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredHistoryPayments.map((pay) => (
+                            <tr key={pay.id} className="hover:bg-slate-50/80">
+                              <td className="py-2.5 px-3.5 text-slate-700 whitespace-nowrap">
+                                {new Date(pay.receivedAt).toLocaleDateString('en-GB')}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-mono font-semibold text-[#2563EB] whitespace-nowrap">
+                                {pay.receiptNumber}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-medium text-slate-800">
+                                {pay.membership?.planNameSnapshot || '—'}
+                              </td>
+                              <td className="py-2.5 px-3.5 uppercase font-semibold text-slate-600">
+                                {pay.paymentMethod.replace(/_/g, ' ')}
+                              </td>
+                              <td className="py-2.5 px-3.5 font-semibold text-emerald-700 tabular-nums">
+                                ₹{Number(pay.amount).toLocaleString('en-IN')}
+                              </td>
+                              <td className="py-2.5 px-3.5">
+                                <StatusBadge status={pay.status} />
+                              </td>
+                              <td className="py-2.5 px-3.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedReceipt(pay)}
+                                  className="inline-flex items-center space-x-1 px-2 py-1 rounded-md border border-slate-200 text-[11px] font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  <Printer className="w-3 h-3" />
+                                  <span>Print</span>
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
 
-                    return (
-                      <div key={event.id} className="relative group">
-                        <div
-                          className={`absolute -left-[27px] top-0 w-6 h-6 rounded-full border-2 flex items-center justify-center shadow-xs ${iconColor}`}
-                        >
-                          <IconComponent className="w-3 h-3" />
-                        </div>
-                        <div className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50 hover:bg-slate-50 transition-colors space-y-1">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-[#303943] capitalize">
-                              {event.action.replace(/_/g, ' ')}
-                            </span>
-                            <span className="text-[11px] text-[#84909D] font-mono">
-                              {new Date(event.createdAt).toLocaleString('en-GB')}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600">
-                            {event.newValues?.planName || event.newValues?.plan
-                              ? `Plan: ${event.newValues?.planName || event.newValues?.plan}`
-                              : event.newValues?.amount
-                              ? `Payment Amount: ₹${event.newValues?.amount}`
-                              : `Event recorded for ${member.fullName}`}
+              {/* Section 3: Freeze & Attendance History */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center space-x-2">
+                    <span className="w-6 h-6 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center font-bold text-xs">
+                      3
+                    </span>
+                    <h3 className="text-sm font-bold text-[#303943]">
+                      Freeze &amp; Attendance History ({allFreezePeriods.length} Freezes ·{' '}
+                      {member.attendance.length} Check-ins)
+                    </h3>
+                  </div>
+                </div>
+
+                {allFreezePeriods.length > 0 && (
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Freeze Timeline
+                    </span>
+                    {allFreezePeriods.map((fp) => (
+                      <div
+                        key={fp.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900">
+                            {fp.planNameSnapshot} ({fp.membershipCode})
                           </p>
-                          <span className="block text-[11px] text-slate-400">
-                            Performed by: <strong className="text-slate-600">{event.user?.fullName || 'Staff / System'}</strong>
-                          </span>
+                          <p className="text-[11px] font-medium text-blue-700 mt-0.5">
+                            {new Date(fp.startDate).toLocaleDateString('en-GB')} to{' '}
+                            {new Date(fp.actualEndDate || fp.endDate).toLocaleDateString('en-GB')}
+                            {fp.reason ? ` · ${fp.reason}` : ''}
+                          </p>
                         </div>
+                        <StatusBadge status={fp.status} />
                       </div>
-                    );
-                  })
+                    ))}
+                  </div>
                 )}
+
+                <div className="rounded-xl border border-slate-200 overflow-hidden bg-white">
+                  <div className="px-4 py-2.5 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Recent Check-ins
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Last {Math.min(10, member.attendance.length)} of {member.attendance.length}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/60 border-b border-slate-200 text-[#64748B] font-semibold text-[11px]">
+                          <th className="py-2.5 px-3.5">Check-in Time</th>
+                          <th className="py-2.5 px-3.5">Method</th>
+                          <th className="py-2.5 px-3.5">Marked By</th>
+                          <th className="py-2.5 px-3.5">Notes</th>
+                          <th className="py-2.5 px-3.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {member.attendance.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="py-6 text-center text-xs text-slate-400">
+                              No attendance check-ins recorded yet.
+                            </td>
+                          </tr>
+                        ) : (
+                          member.attendance.slice(0, 10).map((att) => (
+                            <tr key={att.id} className="hover:bg-slate-50/80">
+                              <td className="py-2.5 px-3.5 font-medium text-slate-800 whitespace-nowrap">
+                                {new Date(att.checkInAt).toLocaleString('en-GB')}
+                              </td>
+                              <td className="py-2.5 px-3.5 uppercase font-semibold text-slate-600">
+                                {att.method}
+                              </td>
+                              <td className="py-2.5 px-3.5 text-slate-700">
+                                {att.markedBy?.fullName || 'Staff'}
+                              </td>
+                              <td className="py-2.5 px-3.5 text-slate-500">{att.notes || '—'}</td>
+                              <td className="py-2.5 px-3.5">
+                                <StatusBadge status={att.status} />
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             </div>
           )}
+
+          {/* DEDICATED ACTIVITY SECTION (Always visible below active tab, matching reference ERP) */}
+          <div className="mt-4">
+            <ActivityTimeline items={activityItems} compact />
+          </div>
         </div>
       </div>
 

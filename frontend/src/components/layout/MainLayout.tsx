@@ -16,7 +16,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#CDE9ED]/35 via-[#DCECF7]/30 to-[#E9E3F7]/35 text-[#303943] flex">
+    <div className="min-h-screen bg-[#F1F5F9] text-[#303943] flex">
       {/* Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}
@@ -29,13 +29,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       />
 
       {/* Main Viewport Container */}
-      <div className="flex-1 flex flex-col lg:pl-72 min-w-0 pr-0 lg:pr-4 py-4">
-        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="flex-1 flex flex-col lg:pl-[276px] min-w-0 pr-0 lg:pr-3 py-3.5">
+        <div className="w-full max-w-[1680px] mx-auto px-3 sm:px-5 lg:px-6 flex-1 flex flex-col">
           {/* Mobile-only Header to open navigation drawer */}
-          <div className="lg:hidden flex items-center justify-between mb-5 px-1 py-1">
+          <div className="lg:hidden flex items-center justify-between mb-4 px-1 py-1">
             <button
               onClick={() => setSidebarOpen(true)}
-              className="p-2.5 rounded-2xl text-[#303943] bg-white/80 border border-slate-200/60 shadow-glass-sm hover:bg-white transition-colors"
+              className="p-2.5 rounded-2xl text-[#303943] bg-white border border-slate-200 shadow-xs hover:bg-slate-50 transition-colors"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
@@ -48,7 +48,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             </div>
           </div>
 
-          <main className="space-y-6 pb-12">
+          <main className="flex-1 space-y-5 pb-6">
             {children}
           </main>
         </div>
